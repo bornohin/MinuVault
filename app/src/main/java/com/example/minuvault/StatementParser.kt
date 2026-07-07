@@ -253,6 +253,7 @@ object StatementParser {
         category = category,
         budgetType = budgetType,
         transactionHash = transactionHash(date, amount, merchant, merchant),
+        searchBlob = buildSearchBlob(merchant, merchant),
     )
 
     private fun cleanMerchant(description: String): String =

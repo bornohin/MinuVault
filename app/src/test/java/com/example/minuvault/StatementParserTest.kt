@@ -128,6 +128,25 @@ class StatementParserTest {
     }
 
     @Test
+    fun `search blob contains punctuation-stripped and split variants`() {
+        val blob = buildSearchBlob("Wal-mart #5480", "Wal-mart #5480")
+        assertTrue("joined variant", blob.split(" ").contains("walmart"))
+        assertTrue("split variants", blob.split(" ").containsAll(listOf("wal", "mart", "5480")))
+
+        val star = buildSearchBlob("TST*HESTIA Austin", "TST*HESTIA Austin")
+        assertTrue(star.split(" ").containsAll(listOf("tsthestia", "tst", "hestia", "austin")))
+    }
+
+    @Test
+    fun `parsed transactions carry a search blob`() {
+        val transactions = StatementParser.parsePdfText(
+            "01/15/2026  WAL-MART #5480 ROUND ROCK TX   45.10"
+        )
+        assertEquals(1, transactions.size)
+        assertTrue(transactions.first().searchBlob.contains("walmart"))
+    }
+
+    @Test
     fun `hash is insensitive to merchant casing and padding`() {
         val a = transactionHash(date = 1L, amount = 10.0, merchant = " Shop ", title = "Shop")
         val b = transactionHash(date = 1L, amount = 10.0, merchant = "shop", title = "SHOP")

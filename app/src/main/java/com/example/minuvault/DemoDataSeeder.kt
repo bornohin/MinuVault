@@ -51,6 +51,7 @@ object DemoDataSeeder {
         budgetType = budgetType,
         notes = notes,
         transactionHash = transactionHash(date, amount, merchant, title),
+        searchBlob = buildSearchBlob(title, merchant),
     )
 
     private fun createCurrentMonthSamples(now: Long): List<Transaction> = listOf(

@@ -1,8 +1,15 @@
 package com.example.minuvault.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,6 +45,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +70,30 @@ private const val PROGRESS_ANIM_MS = 600
 
 @Composable
 fun DashboardScreen(onSeeAll: () -> Unit, onImport: () -> Unit) {
+    var detailType by rememberSaveable { mutableStateOf<BudgetType?>(null) }
+    BackHandler(enabled = detailType != null) { detailType = null }
+
+    AnimatedContent(
+        targetState = detailType,
+        transitionSpec = { (fadeIn() + slideInVertically { it / SLIDE_FRACTION }).togetherWith(fadeOut()) },
+        label = "budgetDetail",
+    ) { type ->
+        if (type == null) {
+            DashboardContent(onSeeAll, onImport, onOpenDetail = { detailType = it })
+        } else {
+            BudgetDetailScreen(type, onBack = { detailType = null })
+        }
+    }
+}
+
+private const val SLIDE_FRACTION = 20
+
+@Composable
+private fun DashboardContent(
+    onSeeAll: () -> Unit,
+    onImport: () -> Unit,
+    onOpenDetail: (BudgetType) -> Unit,
+) {
     var summary by remember { mutableStateOf<MonthlySummary?>(null) }
     val transactions by TransactionRepository.getAllFlow().collectAsState(initial = emptyList())
     val c = MinuTheme.palette
@@ -84,7 +117,7 @@ fun DashboardScreen(onSeeAll: () -> Unit, onImport: () -> Unit) {
         summary?.let { DashboardHeroCard(it) }
 
         Text("Spending Allocation", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
-        DashboardBreakdownCard(summary?.breakdown ?: emptyMap())
+        DashboardBreakdownCard(summary?.breakdown ?: emptyMap(), onOpenDetail)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -252,7 +285,10 @@ private fun DashboardTrendIndicator(isPositive: Boolean, diffPercent: Double, la
 }
 
 @Composable
-private fun DashboardBreakdownCard(breakdown: Map<BudgetType, Double>) {
+private fun DashboardBreakdownCard(
+    breakdown: Map<BudgetType, Double>,
+    onOpenDetail: (BudgetType) -> Unit,
+) {
     val c = MinuTheme.palette
     val total = breakdown.values.sum()
     Card(
@@ -261,22 +297,49 @@ private fun DashboardBreakdownCard(breakdown: Map<BudgetType, Double>) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            BudgetTypeRow("Needs", breakdown[BudgetType.Needs] ?: 0.0, total, c.positive)
-            BudgetTypeRow("Wants", breakdown[BudgetType.Wants] ?: 0.0, total, c.accent)
-            BudgetTypeRow("Savings", breakdown[BudgetType.Savings] ?: 0.0, total, c.savings)
+            listOf(BudgetType.Needs, BudgetType.Wants, BudgetType.Savings).forEach { type ->
+                BudgetTypeRow(
+                    type = type,
+                    amount = breakdown[type] ?: 0.0,
+                    total = total,
+                    color = budgetTypeColor(type, c),
+                    onClick = { onOpenDetail(type) },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun BudgetTypeRow(label: String, amount: Double, total: Double, color: Color) {
+private fun BudgetTypeRow(
+    type: BudgetType,
+    amount: Double,
+    total: Double,
+    color: Color,
+    onClick: () -> Unit,
+) {
     val c = MinuTheme.palette
     val target = if (total > 0) (amount / total).toFloat() else 0f
     val progress by animateFloatAsState(target, tween(PROGRESS_ANIM_MS), label = "budgetProgress")
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, fontSize = 12.sp, color = c.textPrimary)
-            Text("$${"%.0f".format(amount)}", fontSize = 12.sp, color = c.textSecondary)
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(type.name, fontSize = 12.sp, color = c.textPrimary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("$${"%.0f".format(amount)}", fontSize = 12.sp, color = c.textSecondary)
+                Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = "See ${type.name} by month",
+                    tint = c.textSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
         LinearProgressIndicator(
             progress = { progress },

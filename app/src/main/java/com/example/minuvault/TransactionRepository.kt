@@ -39,6 +39,7 @@ object TransactionRepository {
                 AppDatabase::class.java,
                 "minu_vault_db",
             )
+                .addMigrations(MIGRATION_2_3)
                 .fallbackToDestructiveMigration()
                 .addCallback(object : RoomDatabase.Callback() {
                     override fun onOpen(sqlite: SupportSQLiteDatabase) {
@@ -95,13 +96,26 @@ object TransactionRepository {
                 android.util.Log.w("TransactionRepository", "FTS query failed, using LIKE", e)
             }
         }
-        return transactionDao.searchLike("%${query.trim()}%")
+        val normalized = query.trim().lowercase().replace(Regex("[^a-z0-9]"), "")
+        return transactionDao.searchLike("%${query.trim()}%", "%$normalized%")
     }
 
+    /**
+     * Each term matches either as typed or with punctuation stripped, so
+     * "walmart" finds "Wal-mart" (via search_blob) and "wal-mart" finds both.
+     */
     private fun buildFtsQuery(query: String): SimpleSQLiteQuery {
         val match = query.split(Regex("\\s+"))
             .filter { it.isNotBlank() }
-            .joinToString(" ") { term -> "\"${term.replace("\"", "")}\"*" }
+            .joinToString(" ") { term ->
+                val clean = term.replace("\"", "")
+                val norm = clean.lowercase().replace(Regex("[^a-z0-9]"), "")
+                if (norm.isNotEmpty() && norm != clean.lowercase()) {
+                    "(\"$clean\"* OR \"$norm\"*)"
+                } else {
+                    "\"$clean\"*"
+                }
+            }
         return SimpleSQLiteQuery(
             "SELECT t.* FROM transactions t " +
                 "JOIN transactions_fts f ON t.rowid = f.rowid " +
@@ -160,7 +174,31 @@ object TransactionRepository {
 
     private fun spendOf(transactions: List<Transaction>): Double =
         transactions.filter { it.budgetType != BudgetType.Income }.sumOf { it.amount }
+
+    /** Month-by-month totals and transactions for one budget bucket, newest first. */
+    suspend fun getBudgetTypeMonths(type: BudgetType): List<MonthSpending> =
+        getAll()
+            .filter { it.budgetType == type }
+            .groupBy { monthKey(it.date) }
+            .entries
+            .sortedByDescending { it.key }
+            .map { (key, transactions) ->
+                MonthSpending(
+                    year = key / MONTHS_PER_YEAR,
+                    month = key % MONTHS_PER_YEAR,
+                    total = transactions.sumOf { it.amount },
+                    transactions = transactions.sortedByDescending { it.date },
+                )
+            }
 }
+
+/** One month's activity within a budget bucket; [month] is 0-based ([Calendar.MONTH]). */
+data class MonthSpending(
+    val year: Int,
+    val month: Int,
+    val total: Double,
+    val transactions: List<Transaction>,
+)
 
 /** Spending snapshot for the anchored month; [month] is 0-based ([Calendar.MONTH]). */
 data class MonthlySummary(

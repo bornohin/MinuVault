@@ -34,7 +34,21 @@ data class Transaction(
     val budgetType: BudgetType,
     val notes: String? = null,
     @ColumnInfo(name = "transaction_hash") val transactionHash: String,
+    /** Normalized variants of title/merchant for fuzzy search; see [buildSearchBlob]. */
+    @ColumnInfo(name = "search_blob", defaultValue = "") val searchBlob: String = "",
 )
+
+/**
+ * Punctuation-insensitive search variants: each word with punctuation
+ * stripped ("Wal-mart" → "walmart") plus punctuation-split tokens
+ * ("TST*HESTIA" → "tst hestia"), so a query written either way matches.
+ */
+fun buildSearchBlob(title: String, merchant: String): String {
+    val raw = "$title $merchant".lowercase(Locale.US)
+    val splitTokens = raw.replace(Regex("[^a-z0-9]+"), " ").trim().split(" ")
+    val joinedWords = raw.split(Regex("\\s+")).map { it.replace(Regex("[^a-z0-9]"), "") }
+    return (splitTokens + joinedWords).filter { it.isNotBlank() }.distinct().joinToString(" ")
+}
 
 /**
  * Stable content hash used to automatically drop duplicate rows when the same
@@ -77,9 +91,10 @@ interface TransactionDao {
 
     @Query(
         "SELECT * FROM transactions WHERE title LIKE :pattern OR merchant LIKE :pattern " +
-            "OR category LIKE :pattern OR notes LIKE :pattern ORDER BY date DESC"
+            "OR category LIKE :pattern OR notes LIKE :pattern " +
+            "OR search_blob LIKE :normPattern ORDER BY date DESC"
     )
-    suspend fun searchLike(pattern: String): List<Transaction>
+    suspend fun searchLike(pattern: String, normPattern: String): List<Transaction>
 }
 
 @Dao
