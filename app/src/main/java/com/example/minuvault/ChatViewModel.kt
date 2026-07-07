@@ -21,7 +21,12 @@ import org.json.JSONException
 import org.json.JSONObject
 
 // --- DATA MODELS ---
-data class ChatMessage(val text: String, val isUser: Boolean)
+data class ChatMessage(
+    val text: String,
+    val isUser: Boolean,
+    /** Wall-clock inference time for AI replies, shown as response metadata. */
+    val durationMs: Long? = null,
+)
 
 data class ChatSession(
     val id: String,
@@ -135,7 +140,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val msgs = mutableListOf<ChatMessage>()
             for (j in 0 until msgArray.length()) {
                 val m = msgArray.getJSONObject(j)
-                msgs.add(ChatMessage(m.getString("text"), m.getBoolean("isUser")))
+                msgs.add(
+                    ChatMessage(
+                        text = m.getString("text"),
+                        isUser = m.getBoolean("isUser"),
+                        durationMs = m.optLong("durationMs", -1L).takeIf { it >= 0 },
+                    )
+                )
             }
             list.add(
                 ChatSession(
@@ -176,6 +187,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val mObj = JSONObject()
             mObj.put("text", m.text)
             mObj.put("isUser", m.isUser)
+            m.durationMs?.let { mObj.put("durationMs", it) }
             mArr.put(mObj)
         }
         sObj.put("messages", mArr)
@@ -293,8 +305,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             builder.append("<|im_start|>assistant\n")
 
+            val startedAt = System.currentTimeMillis()
             val response = llamaEngine.completion(builder.toString())
-            val aiMsg = ChatMessage(response.trim(), isUser = false)
+            val aiMsg = ChatMessage(
+                text = response.trim(),
+                isUser = false,
+                durationMs = System.currentTimeMillis() - startedAt,
+            )
 
             withContext(Dispatchers.Main) {
                 _sessions.value = _sessions.value.map {

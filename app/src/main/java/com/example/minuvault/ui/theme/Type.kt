@@ -15,20 +15,39 @@ val Typography = Typography(
         lineHeight = 24.sp,
         letterSpacing = 0.5.sp
     )
-    /* Other default text styles to override
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp
-    )
-    */
 )
+
+/**
+ * MinuVault type roles from the design spec: card headers carry heavy
+ * geometric tracking, numeric displays are semi-bold with tabular figures,
+ * and ledger currency columns align in monospace.
+ */
+object MinuType {
+    /** Card headers: heavy weight, tight tracking. */
+    val cardHeader = TextStyle(
+        fontSize = 13.5.sp,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = (-0.2).sp,
+    )
+
+    /** Small all-caps section labels with wide tracking. */
+    val sectionLabel = TextStyle(
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+    )
+
+    /** Large numeric displays: semi-bold, tabular figures. */
+    val numberDisplay = TextStyle(
+        fontWeight = FontWeight.SemiBold,
+        fontFeatureSettings = "tnum",
+    )
+
+    /** Currency cells inside tabular lists: monospace keeps columns aligned. */
+    val currencyCell = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontSize = 13.5.sp,
+        fontWeight = FontWeight.Bold,
+        fontFeatureSettings = "tnum",
+    )
+}

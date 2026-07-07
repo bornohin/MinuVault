@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -27,20 +28,35 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    /** Selected category chip; null = All. */
+    private val _categoryFilter = MutableStateFlow<String?>(null)
+    val categoryFilter: StateFlow<String?> = _categoryFilter.asStateFlow()
+
     private val _importState = MutableStateFlow<ImportUiState>(ImportUiState.Idle)
     val importState: StateFlow<ImportUiState> = _importState.asStateFlow()
+
+    /** Categories present in the ledger, for the filter chip row. */
+    val categories: StateFlow<List<String>> = TransactionRepository.getAllFlow()
+        .map { list -> list.map { it.category }.distinct().sorted() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(FLOW_STOP_TIMEOUT_MS), emptyList())
 
     @OptIn(FlowPreview::class)
     val transactions: StateFlow<List<Transaction>> =
         combine(
             TransactionRepository.getAllFlow(),
             _searchQuery.debounce(SEARCH_DEBOUNCE_MS),
-        ) { all, query ->
-            if (query.isBlank()) all else TransactionRepository.search(query)
+            _categoryFilter,
+        ) { all, query, category ->
+            val matches = if (query.isBlank()) all else TransactionRepository.search(query)
+            if (category == null) matches else matches.filter { it.category == category }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(FLOW_STOP_TIMEOUT_MS), emptyList())
 
     fun onSearchQueryChange(query: String) {
         _searchQuery.value = query
+    }
+
+    fun onCategoryFilterChange(category: String?) {
+        _categoryFilter.value = category
     }
 
     fun importStatement(uri: Uri) {

@@ -134,6 +134,7 @@ fun MinuVaultApp() {
     val chatViewModel: ChatViewModel = viewModel()
     val ledgerViewModel: LedgerViewModel = viewModel()
     val settingsViewModel: SettingsViewModel = viewModel()
+    val dashboardViewModel: DashboardViewModel = viewModel()
     val c = MinuTheme.palette
 
     val filePicker = rememberLauncherForActivityResult(
@@ -178,6 +179,7 @@ fun MinuVaultApp() {
             ) { tab ->
                 when (tab) {
                     MainTab.Home -> DashboardScreen(
+                        viewModel = dashboardViewModel,
                         onSeeAll = { navigate(MainTab.Ledger) },
                         onImport = {
                             navigate(MainTab.Ledger)

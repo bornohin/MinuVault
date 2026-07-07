@@ -1,5 +1,6 @@
 package com.example.minuvault.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -42,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.minuvault.BudgetType
@@ -74,6 +77,7 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
         )
         AppearanceSection(viewModel)
         ModelSection(viewModel)
+        BudgetLimitsSection(viewModel)
         CategoriesSection(viewModel)
         DataSection(viewModel)
         AboutSection()
@@ -229,6 +233,204 @@ private fun ModelStatusRow(state: ModelState) {
             }
         }
     }
+}
+
+// --- BUDGET LIMITS ---
+
+@Composable
+private fun BudgetLimitsSection(viewModel: SettingsViewModel) {
+    val c = MinuTheme.palette
+    val monthlyBudget by viewModel.monthlyBudget.collectAsState()
+    val limits by viewModel.categoryLimits.collectAsState()
+    val categories by viewModel.categories.collectAsState()
+    var editingBudget by remember { mutableStateOf(false) }
+    var editingLimit by remember { mutableStateOf<String?>(null) }
+    var addingLimit by remember { mutableStateOf(false) }
+
+    SettingsCard("Budgets & Limits") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text("Monthly budget", color = c.textPrimary, fontSize = 14.sp)
+                Text(
+                    monthlyBudget?.let { "$${"%,.0f".format(it)} per month" } ?: "Not set",
+                    color = c.textSecondary,
+                    fontSize = 12.sp,
+                )
+            }
+            TextButton(onClick = { editingBudget = true }) {
+                Text(if (monthlyBudget == null) "Set" else "Edit", color = c.accent, fontSize = 13.sp)
+            }
+        }
+        Text(
+            "Category limits appear as budget bars on the dashboard.",
+            fontSize = 12.sp,
+            color = c.textSecondary,
+        )
+        limits.entries.sortedBy { it.key }.forEach { (category, cap) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(category, color = c.textPrimary, fontSize = 14.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("$${"%,.0f".format(cap)}", color = c.textSecondary, fontSize = 13.sp)
+                    TextButton(onClick = { editingLimit = category }) {
+                        Text("Edit", color = c.textSecondary, fontSize = 12.sp)
+                    }
+                    IconButton(onClick = { viewModel.setCategoryLimit(category, null) }) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "Remove limit",
+                            tint = c.negative.copy(alpha = 0.7f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+        TextButton(onClick = { addingLimit = true }) {
+            Icon(Icons.Default.Add, contentDescription = null, tint = c.accent, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.size(6.dp))
+            Text("New category limit", color = c.accent, fontSize = 13.sp)
+        }
+    }
+
+    if (editingBudget) {
+        AmountDialog(
+            title = "Monthly budget",
+            initial = monthlyBudget,
+            onSave = { viewModel.setMonthlyBudget(it); editingBudget = false },
+            onDismiss = { editingBudget = false },
+        )
+    }
+    editingLimit?.let { category ->
+        AmountDialog(
+            title = "$category limit",
+            initial = limits[category],
+            onSave = { viewModel.setCategoryLimit(category, it); editingLimit = null },
+            onDismiss = { editingLimit = null },
+        )
+    }
+    if (addingLimit) {
+        NewLimitDialog(
+            categories = categories.map { it.name }.filterNot { limits.containsKey(it) },
+            onSave = { category, cap -> viewModel.setCategoryLimit(category, cap); addingLimit = false },
+            onDismiss = { addingLimit = false },
+        )
+    }
+}
+
+@Composable
+private fun AmountDialog(
+    title: String,
+    initial: Double?,
+    onSave: (Double?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = MinuTheme.palette
+    var text by remember { mutableStateOf(initial?.let { "%.0f".format(it) } ?: "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        title = { Text(title, color = c.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            TextField(
+                value = text,
+                onValueChange = { text = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                placeholder = { Text("Amount in dollars", color = c.textSecondary) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = c.surfaceElevated,
+                    unfocusedContainerColor = c.surfaceElevated,
+                    focusedTextColor = c.textPrimary,
+                    unfocusedTextColor = c.textPrimary,
+                    cursorColor = c.accent,
+                ),
+                shape = RoundedCornerShape(12.dp),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(text.toDoubleOrNull()) }) {
+                Text("Save", color = c.accent, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = c.textSecondary) }
+        },
+    )
+}
+
+@Composable
+private fun NewLimitDialog(
+    categories: List<String>,
+    onSave: (String, Double) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = MinuTheme.palette
+    var selected by remember { mutableStateOf(categories.firstOrNull()) }
+    var text by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        title = { Text("New category limit", color = c.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                ) {
+                    categories.forEach { category ->
+                        FilterChip(
+                            selected = selected == category,
+                            onClick = { selected = category },
+                            label = { Text(category, fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = c.accent.copy(alpha = 0.2f),
+                                selectedLabelColor = c.textPrimary,
+                                labelColor = c.textSecondary,
+                            ),
+                        )
+                    }
+                }
+                TextField(
+                    value = text,
+                    onValueChange = { text = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    placeholder = { Text("Monthly cap in dollars", color = c.textSecondary) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = c.surfaceElevated,
+                        unfocusedContainerColor = c.surfaceElevated,
+                        focusedTextColor = c.textPrimary,
+                        unfocusedTextColor = c.textPrimary,
+                        cursorColor = c.accent,
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val cap = text.toDoubleOrNull()
+                    val category = selected
+                    if (cap != null && cap > 0 && category != null) onSave(category, cap)
+                },
+                enabled = selected != null && text.toDoubleOrNull() != null,
+            ) {
+                Text("Save", color = c.accent, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = c.textSecondary) }
+        },
+    )
 }
 
 // --- CATEGORIES ---

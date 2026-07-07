@@ -47,19 +47,11 @@ import com.example.minuvault.BudgetType
 import com.example.minuvault.MonthSpending
 import com.example.minuvault.TransactionRepository
 import com.example.minuvault.ui.components.TransactionItem
-import com.example.minuvault.ui.theme.MinuPalette
+import com.example.minuvault.ui.components.budgetTypeColor
 import com.example.minuvault.ui.theme.MinuTheme
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
-
-/** Color used for a budget bucket everywhere in the app. */
-fun budgetTypeColor(type: BudgetType, palette: MinuPalette): Color = when (type) {
-    BudgetType.Needs -> palette.positive
-    BudgetType.Wants -> palette.accent
-    BudgetType.Savings -> palette.savings
-    BudgetType.Income -> palette.slate
-}
 
 fun monthDisplayName(year: Int, month: Int): String {
     val calendar = Calendar.getInstance().apply {

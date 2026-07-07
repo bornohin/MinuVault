@@ -1,8 +1,16 @@
 package com.example.minuvault.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,8 +20,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,11 +39,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -47,6 +55,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,6 +70,14 @@ import com.example.minuvault.ModelManager
 import com.example.minuvault.ui.theme.MinuTheme
 
 private const val PERCENT_SCALE = 100
+private const val MS_PER_SECOND = 1000.0
+private const val USER_BUBBLE_BLEND = 0.30f
+private const val DOT_COUNT = 3
+private const val DOT_PERIOD_MS = 1100
+private const val DOT_STAGGER_MS = 150
+private const val DOT_MIN_ALPHA = 0.25f
+private const val DOT_LIFT_DP = 3
+private const val AI_TEXT_WIDTH_FRACTION = 0.92f
 
 @Composable
 fun ChatScreen(viewModel: ChatViewModel) {
@@ -70,13 +90,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
     var textInput by remember { mutableStateOf("") }
     val scrollState = rememberScrollState()
 
-    LaunchedEffect(messages.size) {
+    LaunchedEffect(messages.size, state is ChatUiState.Loading) {
         if (messages.isNotEmpty()) {
             scrollState.animateScrollTo(scrollState.maxValue)
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp).imePadding()) {
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp).imePadding()) {
         ChatHeader(
             showHistory = showHistory,
             sessionsCount = sessions.size,
@@ -84,8 +104,6 @@ fun ChatScreen(viewModel: ChatViewModel) {
             onToggleHistory = { showHistory = !showHistory },
             onCreateNewChat = { viewModel.createNewChat() },
         )
-
-        Spacer(modifier = Modifier.height(16.dp))
 
         Box(modifier = Modifier.weight(1f)) {
             when {
@@ -107,43 +125,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
         }
 
         if (!showHistory && (state !is ChatUiState.ModelMissing) && (state !is ChatUiState.Downloading)) {
-            if (messages.isEmpty()) {
-                SuggestedPrompts { textInput = it }
-            }
-            Spacer(modifier = Modifier.height(16.dp))
+            SuggestionChips(enabled = state is ChatUiState.Ready) { viewModel.sendMessage(it) }
             ChatInputArea(
                 textInput = textInput,
                 onValueChange = { textInput = it },
                 onSend = { viewModel.sendMessage(textInput); textInput = "" },
             )
-        }
-    }
-}
-
-@Composable
-private fun SuggestedPrompts(onSelect: (String) -> Unit) {
-    val c = MinuTheme.palette
-    val prompts = listOf(
-        "How much did I spend on groceries this month?",
-        "Compare my spending to last month.",
-        "What is my biggest expense?",
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Try asking:", color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        prompts.forEach { prompt ->
-            Surface(
-                onClick = { onSelect(prompt) },
-                color = c.surface,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, c.outline),
-            ) {
-                Text(
-                    text = prompt,
-                    color = c.textPrimary,
-                    modifier = Modifier.padding(12.dp),
-                    fontSize = 13.sp,
-                )
-            }
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }
@@ -158,17 +146,22 @@ private fun ChatHeader(
 ) {
     val c = MinuTheme.palette
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             val title = if (showHistory) "Chat History" else "AI Vault Assistant"
-            val sub = if (showHistory) "$sessionsCount saved sessions" else "Qwen 2.5 · Offline · Private"
+            val sub = if (showHistory) {
+                "$sessionsCount saved sessions"
+            } else {
+                "${ModelManager.MODEL_FILE_NAME.substringBefore(".gguf")} · runs on your phone"
+            }
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
-            Text(sub, fontSize = 12.sp, color = c.textSecondary)
+            Text(sub, fontSize = 12.sp, color = c.textTertiary)
         }
-
         Row {
             IconButton(onClick = onToggleHistory) {
                 Icon(
@@ -182,6 +175,37 @@ private fun ChatHeader(
                     Icon(Icons.Default.Add, contentDescription = "New Chat", tint = c.accent)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionChips(enabled: Boolean, onAsk: (String) -> Unit) {
+    val c = MinuTheme.palette
+    val prompts = listOf(
+        "Biggest expense this month?",
+        "How's my 50/30/20?",
+        "Compare my spending to last month.",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        prompts.forEach { prompt ->
+            Text(
+                prompt,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = c.textSecondary,
+                modifier = Modifier
+                    .border(1.dp, c.cardBorder, CircleShape)
+                    .background(c.textPrimary.copy(alpha = 0.03f), CircleShape)
+                    .clickable(enabled = enabled) { onAsk(prompt) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
         }
     }
 }
@@ -289,24 +313,107 @@ private fun MessageList(
     val c = MinuTheme.palette
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (messages.isEmpty() && state is ChatUiState.Ready) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Start a new conversation...", color = c.textSecondary)
+                Text(
+                    "Ask anything about your money — it never leaves this phone.",
+                    color = c.textSecondary,
+                    fontSize = 13.sp,
+                )
             }
         }
         messages.forEach { msg -> ChatBubble(msg) }
         when (state) {
-            is ChatUiState.Loading -> Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = c.accent, strokeWidth = 2.dp)
-                Text("AI is thinking...", color = c.textSecondary, fontSize = 12.sp)
-            }
-            is ChatUiState.Error -> Text("Error: ${state.message}", color = c.negative)
+            is ChatUiState.Loading -> ThinkingDots()
+            is ChatUiState.Error -> Text("Error: ${state.message}", color = c.negative, fontSize = 13.sp)
             else -> {}
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+    }
+}
+
+@Composable
+private fun ThinkingDots() {
+    val c = MinuTheme.palette
+    val transition = rememberInfiniteTransition(label = "thinking")
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+        repeat(DOT_COUNT) { index ->
+            val phase by transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    tween(DOT_PERIOD_MS, delayMillis = index * DOT_STAGGER_MS, easing = LinearEasing),
+                    RepeatMode.Restart,
+                ),
+                label = "dot$index",
+            )
+            val lift = kotlin.math.sin(phase * Math.PI).toFloat()
+            Box(
+                modifier = Modifier
+                    .offset(y = (-DOT_LIFT_DP * lift).dp)
+                    .size(7.dp)
+                    .background(
+                        c.accent.copy(alpha = DOT_MIN_ALPHA + (1f - DOT_MIN_ALPHA) * lift),
+                        CircleShape,
+                    ),
+            )
+        }
+    }
+}
+
+/** Minimal markdown: renders **bold** spans inside model output. */
+private fun markdownLite(text: String): AnnotatedString = buildAnnotatedString {
+    var cursor = 0
+    val bold = Regex("""\*\*(.+?)\*\*""")
+    bold.findAll(text).forEach { match ->
+        append(text.substring(cursor, match.range.first))
+        pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+        append(match.groupValues[1])
+        pop()
+        cursor = match.range.last + 1
+    }
+    append(text.substring(cursor))
+}
+
+@Composable
+private fun ChatBubble(message: ChatMessage) {
+    val c = MinuTheme.palette
+    if (message.isUser) {
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Text(
+                text = message.text,
+                color = c.textPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 20.sp,
+                modifier = Modifier
+                    .widthIn(max = 300.dp)
+                    .background(
+                        lerp(c.surfaceElevated, c.accent, USER_BUBBLE_BLEND),
+                        RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 5.dp),
+                    )
+                    .padding(horizontal = 15.dp, vertical = 11.dp),
+            )
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = markdownLite(message.text),
+                color = c.textPrimary,
+                fontSize = 13.5.sp,
+                lineHeight = 21.sp,
+                modifier = Modifier.fillMaxWidth(AI_TEXT_WIDTH_FRACTION),
+            )
+            message.durationMs?.let {
+                Text(
+                    "Answered in %.1fs · processed on-device".format(it / MS_PER_SECOND),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.textFaint,
+                )
+            }
         }
     }
 }
@@ -321,14 +428,16 @@ private fun ChatInputArea(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         TextField(
             value = textInput,
             onValueChange = onValueChange,
-            modifier = Modifier.weight(1f),
-            placeholder = { Text("Ask anything about your finances...", color = c.textSecondary) },
-            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .weight(1f)
+                .border(1.dp, c.cardBorder, CircleShape),
+            placeholder = { Text("Ask about your spending…", color = c.textTertiary, fontSize = 13.5.sp) },
+            shape = CircleShape,
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = c.surface,
                 unfocusedContainerColor = c.surface,
@@ -341,43 +450,11 @@ private fun ChatInputArea(
         )
         IconButton(
             onClick = onSend,
-            modifier = Modifier.background(c.accent, CircleShape),
+            modifier = Modifier
+                .size(46.dp)
+                .background(c.accent, CircleShape),
         ) {
             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = c.onAccent)
-        }
-    }
-}
-
-@Composable
-private fun ChatBubble(message: ChatMessage) {
-    val c = MinuTheme.palette
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
-        val bubbleColor = if (message.isUser) {
-            c.accent.copy(alpha = 0.12f)
-        } else {
-            c.surface
-        }
-        val borderColor = if (message.isUser) c.accent.copy(alpha = 0.3f) else null
-        val corner = 16.dp
-        Surface(
-            color = bubbleColor,
-            shape = RoundedCornerShape(
-                topStart = corner,
-                topEnd = corner,
-                bottomStart = if (message.isUser) corner else 0.dp,
-                bottomEnd = if (message.isUser) 0.dp else corner,
-            ),
-            border = borderColor?.let { BorderStroke(1.dp, it) },
-        ) {
-            Text(
-                text = message.text,
-                color = c.textPrimary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                fontSize = 15.sp,
-            )
         }
     }
 }

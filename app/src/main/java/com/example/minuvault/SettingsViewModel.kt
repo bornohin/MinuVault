@@ -14,6 +14,8 @@ private const val FLOW_STOP_TIMEOUT_MS = 5000L
 class SettingsViewModel : ViewModel() {
     val themeMode: StateFlow<ThemeMode> = SettingsRepository.themeMode
     val modelState: StateFlow<ModelState> = ModelManager.state
+    val monthlyBudget: StateFlow<Double?> = SettingsRepository.monthlyBudget
+    val categoryLimits: StateFlow<Map<String, Double>> = SettingsRepository.categoryLimits
 
     val categories: StateFlow<List<Category>> = TransactionRepository.getCategoriesFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(FLOW_STOP_TIMEOUT_MS), emptyList())
@@ -23,6 +25,10 @@ class SettingsViewModel : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(FLOW_STOP_TIMEOUT_MS), 0)
 
     fun setThemeMode(mode: ThemeMode) = SettingsRepository.setThemeMode(mode)
+
+    fun setMonthlyBudget(amount: Double?) = SettingsRepository.setMonthlyBudget(amount)
+
+    fun setCategoryLimit(category: String, cap: Double?) = SettingsRepository.setCategoryLimit(category, cap)
 
     fun downloadModel() = ModelManager.startDownload()
 
