@@ -1,17 +1,13 @@
 package com.example.minuvault
 
 import android.app.Application
-import android.app.DownloadManager
-import android.content.Context
-import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.io.IOException
 import java.util.UUID
-import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,12 +32,11 @@ sealed class ChatUiState {
     object Ready : ChatUiState()
     object Loading : ChatUiState()
     object ModelMissing : ChatUiState()
-    object Downloading : ChatUiState()
+    data class Downloading(val progress: Float) : ChatUiState()
     data class Error(val message: String) : ChatUiState()
 }
 
-private const val DOWNLOAD_MONITOR_DELAY = 1000L
-private const val PROMPT_TITLE_LIMIT = 20
+private const val PROMPT_TITLE_LIMIT = 24
 private const val LAST_N_MESSAGES = 6
 private const val CONTEXT_TRANSACTIONS_LIMIT = 20
 
@@ -55,119 +50,58 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow<ChatUiState>(ChatUiState.Idle)
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
-    private val _downloadProgress = MutableStateFlow<Float?>(null)
-    val downloadProgress: StateFlow<Float?> = _downloadProgress.asStateFlow()
-
     private val llamaEngine = LlamaEngine()
+    private var engineLoaded = false
     private val historyFile = File(application.filesDir, "chat_history_sessions.json")
-    
-    // Use getExternalFilesDir(null) safely
-    private val modelFile: File? by lazy {
-        application.getExternalFilesDir(null)?.let { dir ->
-            File(dir, "qwen2.5-3b-instruct-q4_k_m.gguf")
-        }
-    }
-
-    private val modelUrl = 
-        "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf"
 
     init {
         loadHistory()
-        checkModelAndInit()
+        observeModelState()
     }
 
-    private fun checkModelAndInit() {
-        val file = modelFile
-        if (file == null || !file.exists()) {
-            _uiState.value = ChatUiState.ModelMissing
-            return
-        }
-
-        _uiState.value = ChatUiState.Loading
-        viewModelScope.launch(Dispatchers.IO) {
-            val success = llamaEngine.initModel(file.absolutePath)
-            withContext(Dispatchers.Main) {
-                if (success) {
-                    _uiState.value = ChatUiState.Ready
-                    if (_currentSessionId.value == null && _sessions.value.isNotEmpty()) {
-                        _currentSessionId.value = _sessions.value.first().id
+    /** Mirrors ModelManager state into chat UI state and (un)loads the engine. */
+    private fun observeModelState() {
+        viewModelScope.launch {
+            ModelManager.state.collect { modelState ->
+                when (modelState) {
+                    is ModelState.Ready -> if (!engineLoaded) initEngine()
+                    is ModelState.Missing -> {
+                        unloadEngineIfNeeded()
+                        _uiState.value = ChatUiState.ModelMissing
                     }
-                } else {
-                    _uiState.value = ChatUiState.Error("Failed to load model")
+                    is ModelState.Downloading -> _uiState.value = ChatUiState.Downloading(modelState.progress)
+                    is ModelState.Error -> _uiState.value = ChatUiState.Error(modelState.message)
+                    is ModelState.Checking -> _uiState.value = ChatUiState.Idle
                 }
             }
+        }
+    }
+
+    private suspend fun initEngine() {
+        _uiState.value = ChatUiState.Loading
+        val success = withContext(Dispatchers.IO) {
+            llamaEngine.initModel(ModelManager.modelFile.absolutePath)
+        }
+        if (success) {
+            engineLoaded = true
+            _uiState.value = ChatUiState.Ready
+            if (_currentSessionId.value == null && _sessions.value.isNotEmpty()) {
+                _currentSessionId.value = _sessions.value.first().id
+            }
+        } else {
+            _uiState.value = ChatUiState.Error("Failed to load the AI model")
+        }
+    }
+
+    private suspend fun unloadEngineIfNeeded() {
+        if (engineLoaded) {
+            engineLoaded = false
+            withContext(Dispatchers.IO) { llamaEngine.freeModel() }
         }
     }
 
     fun downloadModel() {
-        val context = getApplication<Application>()
-        val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: run {
-            _uiState.value = ChatUiState.Error("Download Manager not available")
-            return
-        }
-
-        _uiState.value = ChatUiState.Downloading
-        
-        val request = DownloadManager.Request(modelUrl.toUri())
-            .setTitle("Downloading MinuVault AI")
-            .setDescription("Downloading Qwen 2.5B Model (1.9GB)")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalFilesDir(context, null, "qwen2.5-3b-instruct-q4_k_m.gguf")
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(true)
-
-        val downloadId = downloadManager.enqueue(request)
-
-        viewModelScope.launch(Dispatchers.IO) {
-            monitorDownload(downloadManager, downloadId)
-        }
-    }
-
-    private suspend fun monitorDownload(downloadManager: DownloadManager, downloadId: Long) {
-        var downloading = true
-        while (downloading) {
-            val query = DownloadManager.Query().setFilterById(downloadId)
-            downloadManager.query(query)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    downloading = processDownloadStatus(cursor)
-                }
-            }
-            if (downloading) delay(DOWNLOAD_MONITOR_DELAY.milliseconds)
-        }
-    }
-
-    private suspend fun processDownloadStatus(cursor: android.database.Cursor): Boolean {
-        val bytesDownloaded = cursor.getInt(
-            cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
-        )
-        val bytesTotal = cursor.getInt(
-            cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
-        )
-        val status = cursor.getInt(
-            cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
-        )
-
-        return when (status) {
-            DownloadManager.STATUS_SUCCESSFUL -> {
-                withContext(Dispatchers.Main) {
-                    _downloadProgress.value = 1f
-                    checkModelAndInit()
-                }
-                false
-            }
-            DownloadManager.STATUS_FAILED -> {
-                withContext(Dispatchers.Main) {
-                    _uiState.value = ChatUiState.Error("Download failed")
-                }
-                false
-            }
-            else -> {
-                if (bytesTotal > 0) {
-                    _downloadProgress.value = bytesDownloaded.toFloat() / bytesTotal.toFloat()
-                }
-                true
-            }
-        }
+        ModelManager.startDownload()
     }
 
     private fun loadHistory() {
@@ -264,25 +198,35 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         saveHistory()
     }
 
-    fun sendMessage(prompt: String) {
-        if (prompt.isBlank()) return
-        
-        val sessionId = getOrCreateSessionId() ?: return
-        val currentSession = _sessions.value.find { it.id == sessionId }
-        
-        if (currentSession != null) {
-            val updatedMessages = currentSession.messages + ChatMessage(prompt, isUser = true)
-            val sessionTitle = prompt.take(PROMPT_TITLE_LIMIT) + "..."
-            
-            _sessions.value = _sessions.value.map { 
-                if (it.id == sessionId) it.copy(messages = updatedMessages, title = sessionTitle) else it 
-            }
-            
-            _uiState.value = ChatUiState.Loading
+    fun clearAllSessions() {
+        _sessions.value = emptyList()
+        _currentSessionId.value = null
+        saveHistory()
+    }
 
-            viewModelScope.launch(Dispatchers.IO) {
-                performInference(sessionId, updatedMessages)
-            }
+    fun sendMessage(prompt: String) {
+        // Ready guard also prevents overlapping completions on the single
+        // native llama context while a previous answer is still generating.
+        if (prompt.isBlank() || !engineLoaded || _uiState.value !is ChatUiState.Ready) return
+
+        val sessionId = getOrCreateSessionId() ?: return
+        val currentSession = _sessions.value.find { it.id == sessionId } ?: return
+
+        val updatedMessages = currentSession.messages + ChatMessage(prompt, isUser = true)
+        val sessionTitle = if (currentSession.messages.isEmpty()) {
+            prompt.take(PROMPT_TITLE_LIMIT)
+        } else {
+            currentSession.title
+        }
+
+        _sessions.value = _sessions.value.map {
+            if (it.id == sessionId) it.copy(messages = updatedMessages, title = sessionTitle) else it
+        }
+
+        _uiState.value = ChatUiState.Loading
+
+        viewModelScope.launch(Dispatchers.IO) {
+            performInference(sessionId, updatedMessages)
         }
     }
 
@@ -302,7 +246,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             builder.append("<|im_start|>system\nYou are a financial assistant for MinuVault. ")
             builder.append("Context (Recent Transactions):\n$contextData\n")
             builder.append("Answer concisely about the user's spending.\n<|im_end|>\n")
-            
+
             updatedMessages.takeLast(LAST_N_MESSAGES).forEach { msg ->
                 val role = if (msg.isUser) "user" else "assistant"
                 builder.append("<|im_start|>$role\n${msg.text}<|im_end|>\n")
@@ -311,15 +255,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             val response = llamaEngine.completion(builder.toString())
             val aiMsg = ChatMessage(response.trim(), isUser = false)
-            
+
             withContext(Dispatchers.Main) {
-                _sessions.value = _sessions.value.map { 
-                    if (it.id == sessionId) it.copy(messages = it.messages + aiMsg) else it 
+                _sessions.value = _sessions.value.map {
+                    if (it.id == sessionId) it.copy(messages = it.messages + aiMsg) else it
                 }
                 saveHistory()
                 _uiState.value = ChatUiState.Ready
             }
-        } catch (e: IOException) {
+        } catch (e: Exception) {
+            // The JNI completion call can surface arbitrary runtime failures;
+            // report them instead of crashing the app.
             withContext(Dispatchers.Main) {
                 _uiState.value = ChatUiState.Error("Inference failed: ${e.message}")
             }
@@ -328,9 +274,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
-        // Explicitly free native resources to avoid memory leaks
-        viewModelScope.launch(Dispatchers.IO) {
-            llamaEngine.freeModel()
+        // viewModelScope is already cancelled here, so free the native model
+        // on a standalone scope to avoid leaking it.
+        if (engineLoaded) {
+            engineLoaded = false
+            CoroutineScope(Dispatchers.IO).launch { llamaEngine.freeModel() }
         }
     }
 }
