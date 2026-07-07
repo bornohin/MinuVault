@@ -40,7 +40,8 @@ object StatementImporter {
             }
             if (transactions.isEmpty()) {
                 return@withContext ImportResult.Failure(
-                    "No transactions found. Make sure this is a text-based statement (not a scan)."
+                    "No transactions found, even after on-device OCR. " +
+                        "If this is a scanned statement, try a sharper copy."
                 )
             }
             val inserted = TransactionRepository.insertTransactions(transactions)
@@ -82,12 +83,25 @@ object StatementImporter {
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
 
-    private fun parsePdf(context: Context, file: File): List<Transaction> {
+    /**
+     * Digital statements are parsed from their embedded text layer; scanned
+     * or image-only statements (where that yields nothing) fall back to the
+     * fully offline OCR pipeline in [OcrTextExtractor].
+     */
+    private suspend fun parsePdf(context: Context, file: File): List<Transaction> {
+        val embeddedText = runCatching { extractEmbeddedText(context, file) }
+            .onFailure { Log.w(TAG, "Embedded text extraction failed; falling back to OCR", it) }
+            .getOrDefault("")
+        val transactions = StatementParser.parsePdfText(embeddedText)
+        if (transactions.isNotEmpty()) return transactions
+
+        Log.i(TAG, "No transactions in embedded text; running on-device OCR")
+        return StatementParser.parsePdfText(OcrTextExtractor.extractText(file))
+    }
+
+    private fun extractEmbeddedText(context: Context, file: File): String {
         PdfBoxInitializer.ensureInitialized(context)
-        return PDDocument.load(file).use { document ->
-            val text = PDFTextStripper().getText(document)
-            StatementParser.parsePdfText(text)
-        }
+        return PDDocument.load(file).use { document -> PDFTextStripper().getText(document) }
     }
 }
 

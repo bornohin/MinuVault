@@ -13,6 +13,7 @@ detekt = "1.23.8"
 room = "2.7.0-alpha13"
 ksp = "2.1.10-1.0.30"
 pdfbox = "2.0.27.0"
+mlkitTextRecognition = "16.0.1"
 
 [libraries]
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "splashscreen" }
@@ -41,6 +42,9 @@ androidx-room-runtime = { group = "androidx.room", name = "room-runtime", versio
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfbox" }
+# Bundled variant: the Latin OCR model ships inside the APK, so recognition is
+# fully offline and never talks to Play Services.
+mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

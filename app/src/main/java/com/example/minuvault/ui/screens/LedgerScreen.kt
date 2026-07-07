@@ -152,7 +152,7 @@ private fun ImportStatusBanner(state: ImportUiState, onDismiss: () -> Unit) {
                             strokeWidth = 2.dp,
                         )
                         Text(
-                            "Parsing statement privately on-device…",
+                            "Reading statement privately on-device… scanned PDFs can take a bit longer.",
                             color = c.textPrimary,
                             fontSize = 13.sp,
                             modifier = Modifier.weight(1f),

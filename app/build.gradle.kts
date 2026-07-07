@@ -81,6 +81,8 @@ dependencies {
 
     // Offline PDF text extraction for bank statement ingestion
     implementation(libs.pdfbox.android)
+    // On-device OCR fallback for scanned statements (bundled model, no network)
+    implementation(libs.mlkit.text.recognition)
 
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

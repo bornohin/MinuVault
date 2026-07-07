@@ -17,6 +17,8 @@ phone.
 - **Imported statements are shredded.** A picked PDF/CSV is copied into
   app-private cache, parsed on-device, then overwritten with random data and
   zeros, renamed, and deleted. Only the parsed transactions survive.
+- **Scanned statements stay private too.** Image-only PDFs are OCRed with ML
+  Kit's bundled on-device model — the text never leaves the phone.
 - **Duplicate-safe imports.** Every transaction carries a content hash
   (`transaction_hash`, unique-indexed), so re-importing an overlapping
   statement never creates duplicates.
@@ -43,6 +45,7 @@ phone.
 | State | ViewModel + StateFlow |
 | Storage | Room over SQLite with an FTS5 virtual table |
 | PDF parsing | PdfBox-Android (fully offline) |
+| OCR for scanned PDFs | `PdfRenderer` page bitmaps + ML Kit Text Recognition (bundled model, offline) |
 | AI inference | llama.cpp via a C++/JNI bridge, GGUF models |
 | Static analysis | detekt (`maxIssues: 0`) |
 
