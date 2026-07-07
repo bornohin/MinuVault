@@ -35,7 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,10 +46,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.minuvault.BudgetType
-import com.example.minuvault.Transaction
+import com.example.minuvault.MonthlySummary
 import com.example.minuvault.TransactionRepository
 import com.example.minuvault.ui.components.TransactionItem
 import com.example.minuvault.ui.theme.MinuTheme
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 private const val PERCENT_SCALE = 100.0
 private const val RECENT_ACTIVITY_MAX = 3
@@ -59,16 +61,12 @@ private const val PROGRESS_ANIM_MS = 600
 
 @Composable
 fun DashboardScreen(onSeeAll: () -> Unit, onImport: () -> Unit) {
-    var thisMonthSpend by remember { mutableDoubleStateOf(0.0) }
-    var lastMonthSpend by remember { mutableDoubleStateOf(0.0) }
-    var income by remember { mutableDoubleStateOf(0.0) }
+    var summary by remember { mutableStateOf<MonthlySummary?>(null) }
     val transactions by TransactionRepository.getAllFlow().collectAsState(initial = emptyList())
     val c = MinuTheme.palette
 
     LaunchedEffect(transactions) {
-        thisMonthSpend = TransactionRepository.getThisMonthSpend()
-        lastMonthSpend = TransactionRepository.getLastMonthSpend()
-        income = TransactionRepository.getThisMonthIncome()
+        summary = TransactionRepository.getMonthlySummary()
     }
 
     if (transactions.isEmpty()) {
@@ -83,10 +81,10 @@ fun DashboardScreen(onSeeAll: () -> Unit, onImport: () -> Unit) {
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        DashboardHeroCard(thisMonthSpend, lastMonthSpend, income)
+        summary?.let { DashboardHeroCard(it) }
 
         Text("Spending Allocation", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
-        DashboardBreakdownCard(transactions)
+        DashboardBreakdownCard(summary?.breakdown ?: emptyMap())
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -153,11 +151,25 @@ private fun EmptyDashboard(onImport: () -> Unit) {
     }
 }
 
+/** "SPENT IN JUNE" for anchored past months, "SPENT THIS MONTH" otherwise. */
+private fun heroTitle(summary: MonthlySummary): String {
+    if (summary.isCurrentMonth) return "SPENT THIS MONTH"
+    val calendar = Calendar.getInstance().apply {
+        set(Calendar.YEAR, summary.year)
+        set(Calendar.MONTH, summary.month)
+        set(Calendar.DAY_OF_MONTH, 1)
+    }
+    val sameYear = summary.year == Calendar.getInstance().get(Calendar.YEAR)
+    val pattern = if (sameYear) "MMMM" else "MMMM yyyy"
+    val label = SimpleDateFormat(pattern, Locale.getDefault()).format(calendar.time)
+    return "SPENT IN ${label.uppercase(Locale.getDefault())}"
+}
+
 @Composable
-private fun DashboardHeroCard(thisMonthSpend: Double, lastMonthSpend: Double, income: Double) {
+private fun DashboardHeroCard(summary: MonthlySummary) {
     val c = MinuTheme.palette
-    val diff = lastMonthSpend - thisMonthSpend
-    val diffPercent = if (lastMonthSpend > 0) (diff / lastMonthSpend) * PERCENT_SCALE else 0.0
+    val diff = summary.previousSpend - summary.spend
+    val diffPercent = if (summary.previousSpend > 0) (diff / summary.previousSpend) * PERCENT_SCALE else 0.0
     val isPositive = diff >= 0
 
     Card(
@@ -167,21 +179,21 @@ private fun DashboardHeroCard(thisMonthSpend: Double, lastMonthSpend: Double, in
     ) {
         Column(modifier = Modifier.padding(22.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("SPENT THIS MONTH", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = c.textSecondary)
-                if (income > 0) {
-                    Text("income $${"%.0f".format(income)}", fontSize = 12.sp, color = c.textSecondary)
+                Text(heroTitle(summary), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = c.textSecondary)
+                if (summary.income > 0) {
+                    Text("income $${"%.0f".format(summary.income)}", fontSize = 12.sp, color = c.textSecondary)
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("$", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = c.textSecondary)
                 Text(
-                    "%.0f".format(thisMonthSpend),
+                    "%.0f".format(summary.spend),
                     fontSize = 46.sp,
                     fontWeight = FontWeight.Bold,
                     color = c.textPrimary,
                 )
-                val centsStr = "%.2f".format(thisMonthSpend).split(".")[1]
+                val centsStr = "%.2f".format(summary.spend).split(".")[1]
                 Text(
                     ".$centsStr",
                     fontSize = 20.sp,
@@ -191,7 +203,15 @@ private fun DashboardHeroCard(thisMonthSpend: Double, lastMonthSpend: Double, in
                 )
             }
             Spacer(modifier = Modifier.height(14.dp))
-            DashboardTrendIndicator(isPositive, diffPercent, lastMonthSpend)
+            if (summary.previousSpend > 0) {
+                DashboardTrendIndicator(isPositive, diffPercent, summary.previousSpend)
+            } else {
+                Text(
+                    "First month of data — nothing to compare against yet.",
+                    fontSize = 12.sp,
+                    color = c.textSecondary,
+                )
+            }
         }
     }
 }
@@ -232,14 +252,8 @@ private fun DashboardTrendIndicator(isPositive: Boolean, diffPercent: Double, la
 }
 
 @Composable
-private fun DashboardBreakdownCard(transactions: List<Transaction>) {
+private fun DashboardBreakdownCard(breakdown: Map<BudgetType, Double>) {
     val c = MinuTheme.palette
-    var breakdown by remember { mutableStateOf<Map<BudgetType, Double>>(emptyMap()) }
-
-    LaunchedEffect(transactions) {
-        breakdown = TransactionRepository.getBudgetTypeBreakdown()
-    }
-
     val total = breakdown.values.sum()
     Card(
         shape = RoundedCornerShape(20.dp),

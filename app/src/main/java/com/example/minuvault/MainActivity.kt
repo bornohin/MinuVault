@@ -15,6 +15,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -158,7 +159,10 @@ fun MinuVaultApp() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues),
+                .padding(paddingValues)
+                // Without this, screens applying imePadding() pad for the nav
+                // bar twice, leaving a dead gap above the open keyboard.
+                .consumeWindowInsets(paddingValues),
         ) {
             TopPrivacyHeader()
             AnimatedContent(

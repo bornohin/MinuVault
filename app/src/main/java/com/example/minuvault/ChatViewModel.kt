@@ -5,6 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +42,7 @@ sealed class ChatUiState {
 private const val PROMPT_TITLE_LIMIT = 24
 private const val LAST_N_MESSAGES = 6
 private const val CONTEXT_TRANSACTIONS_LIMIT = 20
+private const val TOP_EXPENSES_LIMIT = 5
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _sessions = MutableStateFlow<List<ChatSession>>(emptyList())
@@ -237,14 +241,50 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Compact but complete picture of the user's finances. Handing the model
+     * only the most recent rows made it answer questions like "what's my
+     * biggest expense?" confidently and wrongly — aggregates and extremes
+     * must be computed here, not left for the model to guess.
+     */
+    private suspend fun buildFinancialContext(): String {
+        val all = TransactionRepository.getAll() // newest first
+        if (all.isEmpty()) return "The user has not imported any transactions yet."
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val expenses = all.filter { it.budgetType != BudgetType.Income }
+        val income = all.filter { it.budgetType == BudgetType.Income }.sumOf { it.amount }
+        val byCategory = expenses.groupBy { it.category }
+            .mapValues { entry -> entry.value.sumOf { it.amount } }
+            .entries.sortedByDescending { it.value }
+        val largest = expenses.sortedByDescending { it.amount }.take(TOP_EXPENSES_LIMIT)
+        fun money(value: Double) = "$%.2f".format(Locale.US, value)
+        return buildString {
+            appendLine(
+                "${all.size} transactions from ${dateFormat.format(Date(all.last().date))} " +
+                    "to ${dateFormat.format(Date(all.first().date))}. " +
+                    "Total spent: ${money(expenses.sumOf { it.amount })}. Total income: ${money(income)}."
+            )
+            appendLine("Spending by category:")
+            byCategory.forEach { (category, sum) -> appendLine("- $category: ${money(sum)}") }
+            appendLine("Largest expenses:")
+            largest.forEach {
+                appendLine("- ${dateFormat.format(Date(it.date))} ${it.merchant}: ${money(it.amount)}")
+            }
+            appendLine("Most recent transactions:")
+            all.take(CONTEXT_TRANSACTIONS_LIMIT).forEach {
+                appendLine(
+                    "- ${dateFormat.format(Date(it.date))} ${it.merchant}: " +
+                        "${money(it.amount)} (${it.category})"
+                )
+            }
+        }
+    }
+
     private suspend fun performInference(sessionId: String, updatedMessages: List<ChatMessage>) {
         try {
-            val contextData = TransactionRepository.getAll().take(CONTEXT_TRANSACTIONS_LIMIT).joinToString("\n") {
-                "${it.merchant}: $${it.amount} (${it.category})"
-            }
             val builder = StringBuilder()
             builder.append("<|im_start|>system\nYou are a financial assistant for MinuVault. ")
-            builder.append("Context (Recent Transactions):\n$contextData\n")
+            builder.append("Answer using ONLY this transaction data:\n${buildFinancialContext()}")
             builder.append("Answer concisely about the user's spending.\n<|im_end|>\n")
 
             updatedMessages.takeLast(LAST_N_MESSAGES).forEach { msg ->

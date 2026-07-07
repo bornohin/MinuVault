@@ -133,32 +133,42 @@ object TransactionRepository {
 
     private fun currentMonthKey(): Int = monthKey(System.currentTimeMillis())
 
-    suspend fun getThisMonthSpend(): Double {
-        val key = currentMonthKey()
-        return getAll()
-            .filter { monthKey(it.date) == key && it.budgetType != BudgetType.Income }
-            .sumOf { it.amount }
+    /**
+     * Dashboard aggregates anchored to the most recent month that actually
+     * contains transactions (never a future one). Imported statements always
+     * describe a past period, so anchoring to the calendar month would show
+     * an empty dashboard right after a successful import.
+     */
+    suspend fun getMonthlySummary(): MonthlySummary {
+        val all = getAll()
+        val currentKey = currentMonthKey()
+        val anchorKey = all.maxOfOrNull { monthKey(it.date) }?.coerceAtMost(currentKey) ?: currentKey
+        val anchorMonth = all.filter { monthKey(it.date) == anchorKey }
+        val previousMonth = all.filter { monthKey(it.date) == anchorKey - 1 }
+        return MonthlySummary(
+            year = anchorKey / MONTHS_PER_YEAR,
+            month = anchorKey % MONTHS_PER_YEAR,
+            isCurrentMonth = anchorKey == currentKey,
+            spend = spendOf(anchorMonth),
+            previousSpend = spendOf(previousMonth),
+            income = anchorMonth.filter { it.budgetType == BudgetType.Income }.sumOf { it.amount },
+            breakdown = anchorMonth.filter { it.budgetType != BudgetType.Income }
+                .groupBy { it.budgetType }
+                .mapValues { entry -> entry.value.sumOf { it.amount } },
+        )
     }
 
-    suspend fun getLastMonthSpend(): Double {
-        val key = currentMonthKey() - 1
-        return getAll()
-            .filter { monthKey(it.date) == key && it.budgetType != BudgetType.Income }
-            .sumOf { it.amount }
-    }
-
-    suspend fun getThisMonthIncome(): Double {
-        val key = currentMonthKey()
-        return getAll()
-            .filter { monthKey(it.date) == key && it.budgetType == BudgetType.Income }
-            .sumOf { it.amount }
-    }
-
-    suspend fun getBudgetTypeBreakdown(): Map<BudgetType, Double> {
-        val key = currentMonthKey()
-        return getAll()
-            .filter { monthKey(it.date) == key && it.budgetType != BudgetType.Income }
-            .groupBy { it.budgetType }
-            .mapValues { it.value.sumOf { tx -> tx.amount } }
-    }
+    private fun spendOf(transactions: List<Transaction>): Double =
+        transactions.filter { it.budgetType != BudgetType.Income }.sumOf { it.amount }
 }
+
+/** Spending snapshot for the anchored month; [month] is 0-based ([Calendar.MONTH]). */
+data class MonthlySummary(
+    val year: Int,
+    val month: Int,
+    val isCurrentMonth: Boolean,
+    val spend: Double,
+    val previousSpend: Double,
+    val income: Double,
+    val breakdown: Map<BudgetType, Double>,
+)
