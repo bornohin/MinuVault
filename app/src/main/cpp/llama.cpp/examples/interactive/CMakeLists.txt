@@ -1,0 +1,5 @@
+set(TARGET interactive)
+add_library(${TARGET} SHARED interactive.cpp)
+find_library(log-lib log)
+target_link_libraries(${TARGET} PRIVATE llama ${CMAKE_THREAD_LIBS_INIT} ${log-lib})
+target_compile_features(${TARGET} PRIVATE cxx_std_17)

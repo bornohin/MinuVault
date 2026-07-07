@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Skill(update-config)",
+      "Bash(java -version)",
+      "Read(//Users/mdislam/Library/Android/sdk/platform-tools/**)",
+      "Bash(find / -maxdepth 4 -iname \"platform-tools\" -type d)",
+      "Bash(export ANDROID_HOME=/Users/mdislam/Library/Android/sdk)",
+      "Bash(/Users/mdislam/Library/Android/sdk/platform-tools/adb devices *)",
+      "Bash(/Users/mdislam/Library/Android/sdk/emulator/emulator -list-avds)",
+      "Bash(git init *)",
+      "Bash(git add *)"
+    ]
+  }
+}
