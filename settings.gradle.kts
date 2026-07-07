@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MinuValut"
+rootProject.name = "MinuVault"
 include(":app")

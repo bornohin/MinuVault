@@ -1,4 +1,4 @@
-package com.example.minuvalut.ui.theme
+package com.example.minuvault.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle

@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.minuvalut"
+    namespace = "com.example.minuvault"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.minuvalut"
+        applicationId = "com.example.minuvault"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

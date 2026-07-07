@@ -1,4 +1,4 @@
-package com.example.minuvalut
+package com.example.minuvault
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

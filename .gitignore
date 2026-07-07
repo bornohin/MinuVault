@@ -18,3 +18,4 @@ local.properties
 /b-4720
 *_log.txt
 /.kotlin
+.claude/scheduled_tasks.lock

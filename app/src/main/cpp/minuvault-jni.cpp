@@ -19,7 +19,7 @@ static llama_context* g_context = nullptr;
 
 extern "C"
 JNIEXPORT void JNICALL
-Java_com_example_minuvalut_LlamaEngine_clearCache(JNIEnv* env, jobject thiz) {
+Java_com_example_minuvault_LlamaEngine_clearCache(JNIEnv* env, jobject thiz) {
     UNUSED(env);
     UNUSED(thiz);
     if (g_context) {
@@ -32,7 +32,7 @@ Java_com_example_minuvalut_LlamaEngine_clearCache(JNIEnv* env, jobject thiz) {
 
 extern "C"
 JNIEXPORT void JNICALL
-Java_com_example_minuvalut_LlamaEngine_freeModel(JNIEnv* env, jobject thiz) {
+Java_com_example_minuvault_LlamaEngine_freeModel(JNIEnv* env, jobject thiz) {
     UNUSED(env);
     UNUSED(thiz);
     if (g_context) {
@@ -48,7 +48,7 @@ Java_com_example_minuvalut_LlamaEngine_freeModel(JNIEnv* env, jobject thiz) {
 
 extern "C"
 JNIEXPORT jboolean JNICALL
-Java_com_example_minuvalut_LlamaEngine_initModel(JNIEnv* env, jobject thiz, jstring model_path) {
+Java_com_example_minuvault_LlamaEngine_initModel(JNIEnv* env, jobject thiz, jstring model_path) {
     UNUSED(thiz);
     const char* path = env->GetStringUTFChars(model_path, nullptr);
 
@@ -102,7 +102,7 @@ Java_com_example_minuvalut_LlamaEngine_initModel(JNIEnv* env, jobject thiz, jstr
 
 extern "C"
 JNIEXPORT jstring JNICALL
-Java_com_example_minuvalut_LlamaEngine_completion(JNIEnv* env, jobject thiz, jstring prompt) {
+Java_com_example_minuvault_LlamaEngine_completion(JNIEnv* env, jobject thiz, jstring prompt) {
     UNUSED(thiz);
     if (!g_context || !g_model) {
         LOGE("Model or context not initialized");

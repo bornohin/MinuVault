@@ -1,4 +1,4 @@
-package com.example.minuvalut
+package com.example.minuvault
 
 import androidx.room.Database
 import androidx.room.RoomDatabase

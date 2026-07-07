@@ -1,9 +1,9 @@
-package com.example.minuvalut
+package com.example.minuvault
 
 class LlamaEngine {
     companion object {
         init {
-            System.loadLibrary("minuvalut")
+            System.loadLibrary("minuvault")
         }
     }
 

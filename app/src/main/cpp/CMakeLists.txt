@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22.1)
 
-project("minuvalut")
+project("minuvault")
 
 set(llama_dir ${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp)
 
@@ -21,10 +21,10 @@ add_compile_options(-O3 -DNDEBUG -fno-finite-math-only)
 add_subdirectory(${llama_dir})
 
 # Create our JNI library
-add_library(minuvalut SHARED minuvalut-jni.cpp)
+add_library(minuvault SHARED minuvault-jni.cpp)
 
 # Include directories
-target_include_directories(minuvalut PRIVATE
+target_include_directories(minuvault PRIVATE
     ${llama_dir}/include
     ${llama_dir}/src
     ${llama_dir}/common
@@ -32,7 +32,7 @@ target_include_directories(minuvalut PRIVATE
 )
 
 # Link against llama.cpp libraries
-target_link_libraries(minuvalut
+target_link_libraries(minuvault
     llama
     log
 )

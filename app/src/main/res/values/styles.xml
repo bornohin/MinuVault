@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.MinuValut" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.MinuVault" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">#101314</item>
         <item name="android:navigationBarColor">#131718</item>
     </style>
@@ -8,6 +8,6 @@
     <style name="Theme.App.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">#101314</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
-        <item name="postSplashScreenTheme">@style/Theme.MinuValut</item>
+        <item name="postSplashScreenTheme">@style/Theme.MinuVault</item>
     </style>
 </resources>

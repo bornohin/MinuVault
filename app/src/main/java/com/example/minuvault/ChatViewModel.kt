@@ -1,4 +1,4 @@
-package com.example.minuvalut
+package com.example.minuvault
 
 import android.app.Application
 import android.app.DownloadManager

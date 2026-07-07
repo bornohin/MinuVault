@@ -9,7 +9,13 @@
       "Bash(/Users/mdislam/Library/Android/sdk/platform-tools/adb devices *)",
       "Bash(/Users/mdislam/Library/Android/sdk/emulator/emulator -list-avds)",
       "Bash(git init *)",
-      "Bash(git add *)"
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git mv *)",
+      "Bash(./gradlew assembleDebug --console=plain)",
+      "Bash(echo \"EXIT_CODE=$?\")",
+      "Bash(mv /Users/mdislam/AndroidStudioProjects/MinuValut /Users/mdislam/AndroidStudioProjects/MinuVault)",
+      "Read(//Users/mdislam/AndroidStudioProjects/**)"
     ]
   }
 }

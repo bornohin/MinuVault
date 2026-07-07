@@ -1,4 +1,4 @@
-package com.example.minuvalut
+package com.example.minuvault
 
 import android.net.Uri
 import android.os.Bundle

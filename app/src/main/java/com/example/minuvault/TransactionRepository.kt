@@ -1,4 +1,4 @@
-package com.example.minuvalut
+package com.example.minuvault
 
 import android.content.Context
 import androidx.room.Dao
