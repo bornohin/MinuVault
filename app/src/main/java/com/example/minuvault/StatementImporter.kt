@@ -101,7 +101,11 @@ object StatementImporter {
 
     private fun extractEmbeddedText(context: Context, file: File): String {
         PdfBoxInitializer.ensureInitialized(context)
-        return PDDocument.load(file).use { document -> PDFTextStripper().getText(document) }
+        return PDDocument.load(file).use { document ->
+            // Position sorting keeps table rows intact so a transaction's
+            // date, description, and amount stay on one text line.
+            PDFTextStripper().apply { sortByPosition = true }.getText(document)
+        }
     }
 }
 

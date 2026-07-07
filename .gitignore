@@ -19,3 +19,6 @@ local.properties
 *_log.txt
 /.kotlin
 .claude/scheduled_tasks.lock
+
+# Personal bank statements used for local parser testing - never commit
+app/src/main/assets/test_staements/

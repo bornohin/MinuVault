@@ -70,6 +70,64 @@ class StatementParserTest {
     }
 
     @Test
+    fun `parses card statement lines with yearless dates using the statement year`() {
+        val text = """
+            Payment Due Date: 07/07/26
+            Minimum Payment Due
+            ACCOUNT ACTIVITY
+            05/11                   H-E-B #673 ROUND ROCK TX                       8.60
+            05/23                   HELIUM MOBILE WWW.HELLOHELI NV                  .64
+        """.trimIndent()
+        val transactions = StatementParser.parsePdfText(text)
+        assertEquals(2, transactions.size)
+
+        val heb = transactions.first { it.amount == 8.60 }
+        assertEquals("Groceries", heb.category)
+        assertEquals(BudgetType.Needs, heb.budgetType)
+        val calendar = java.util.Calendar.getInstance().apply { timeInMillis = heb.date }
+        assertEquals(2026, calendar.get(java.util.Calendar.YEAR))
+        assertEquals(java.util.Calendar.MAY, calendar.get(java.util.Calendar.MONTH))
+        assertEquals(11, calendar.get(java.util.Calendar.DAY_OF_MONTH))
+
+        // Sub-dollar amount without a leading zero
+        assertEquals(0.64, transactions.first { it.amount < 1 }.amount, 0.001)
+    }
+
+    @Test
+    fun `skips card payments and treats card credits as income`() {
+        val text = """
+            Payment Due Date: 07/07/26
+            PAYMENTS AND OTHER CREDITS
+            05/13                   Payment Thank You-Mobile                  -3,439.95
+            05/10                   DINING CREDIT ${'$'}300/YEAR              -150.00
+            05/12                   Cracker Barrel 800-3339963 TN               27.11
+        """.trimIndent()
+        val transactions = StatementParser.parsePdfText(text)
+        // The card payment is a transfer and must not appear at all.
+        assertEquals(2, transactions.size)
+        assertTrue(transactions.none { it.amount > 3000 })
+
+        val credit = transactions.first { it.amount == 150.00 }
+        assertEquals(BudgetType.Income, credit.budgetType)
+        val purchase = transactions.first { it.amount == 27.11 }
+        assertNotEquals(BudgetType.Income, purchase.budgetType)
+    }
+
+    @Test
+    fun `december transactions on a january statement resolve to the previous year`() {
+        val text = """
+            Payment Due Date: 01/07/27
+            Minimum Payment Due
+            12/28                   WHOLE FOODS SEATTLE WA                      52.10
+        """.trimIndent()
+        val transactions = StatementParser.parsePdfText(text)
+        assertEquals(1, transactions.size)
+        val calendar = java.util.Calendar.getInstance().apply { timeInMillis = transactions.first().date }
+        assertEquals(2026, calendar.get(java.util.Calendar.YEAR))
+        assertEquals(java.util.Calendar.DECEMBER, calendar.get(java.util.Calendar.MONTH))
+    }
+
+    @Test
     fun `hash is insensitive to merchant casing and padding`() {
         val a = transactionHash(date = 1L, amount = 10.0, merchant = " Shop ", title = "Shop")
         val b = transactionHash(date = 1L, amount = 10.0, merchant = "shop", title = "SHOP")

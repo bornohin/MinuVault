@@ -13,12 +13,15 @@ private const val INDEX_MERCHANT = 1
 private const val INDEX_AMOUNT = 2
 private const val INDEX_CATEGORY = 3
 private const val MERCHANT_MAX_LENGTH = 48
+private const val REFERENCE_LOOKBACK_YEARS = 10
+private const val REFERENCE_LOOKAHEAD_MONTHS = 18
+private const val MIN_PLAUSIBLE_YEAR = 1950
 
 object StatementParser {
 
     private val datePatterns = listOf(
         "yyyy-MM-dd", "MM/dd/yyyy", "MM/dd/yy", "dd/MM/yyyy",
-        "MMM dd, yyyy", "MMM dd yyyy", "dd MMM yyyy",
+        "MMM dd, yyyy", "MMM dd yyyy", "dd MMM yyyy", "MMM yyyy",
     )
 
     /**
@@ -26,17 +29,47 @@ object StatementParser {
      * description, and a trailing amount. Examples:
      *   "01/15/2026  WHOLE FOODS #123 SEATTLE WA   145.20"
      *   "2026-01-15  DIRECT DEPOSIT PAYROLL  +4,500.00"
+     *   "05/23       HELIUM MOBILE WWW.HELLOHELI NV      .64"   (card statements:
+     *   month/day only, sub-dollar amounts without a leading zero)
      */
     private val statementLine = Regex(
-        """^\s*(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{4}-\d{2}-\d{2}|[A-Za-z]{3}\.?\s+\d{1,2},?\s+\d{4})\s+""" +
-            """(.+?)\s+([+\-(]?\s?\$?[\d,]+\.\d{2}\)?)\s*(?:CR|DR)?\s*$"""
+        """^\s*(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{4}-\d{2}-\d{2}|""" +
+            """[A-Za-z]{3}\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}[/\-.]\d{1,2})\s+""" +
+            """(.+?)\s+([+\-(]?\s?\$?[\d,]*\.\d{2}\)?)\s*(?:CR|DR)?\s*$"""
+    )
+
+    /** A month/day pair with no year, e.g. "05/10" on credit-card statements. */
+    private val monthDayOnly = Regex("""^(\d{1,2})[/\-.](\d{1,2})$""")
+
+    /** Full dates found anywhere in the document, used to infer the statement year. */
+    private val documentDate = Regex(
+        """\b\d{1,2}/\d{1,2}/\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b|""" +
+            """\b[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}\b|\b[A-Za-z]{3,9}\s+20\d{2}\b"""
+    )
+
+    /**
+     * Card payments and autopay debits are transfers between the user's own
+     * accounts — counting them as income or spending would double-count.
+     */
+    private val paymentTransferKeywords = listOf(
+        "payment thank you", "autopay", "auto pay", "automatic payment",
+        "online payment", "e-payment", "epayment", "payment received",
+    )
+
+    /** Markers that identify a credit-card statement, where negative = credit. */
+    private val cardStatementMarkers = listOf(
+        "minimum payment due", "payment due date", "credit limit",
+        "credit access line", "purchase apr", "cash advance",
     )
 
     private val categoryKeywords = listOf(
         Triple("Income", BudgetType.Income, listOf("payroll", "salary", "direct dep", "deposit from", "refund")),
         Triple(
             "Groceries", BudgetType.Needs,
-            listOf("whole foods", "grocer", "market", "trader joe", "aldi", "kroger", "safeway", "costco"),
+            listOf(
+                "whole foods", "grocer", "market", "trader joe", "aldi", "kroger", "safeway",
+                "costco", "h-e-b", "h mart", "wm supercenter", "indo pak",
+            ),
         ),
         Triple(
             "Housing", BudgetType.Needs,
@@ -44,23 +77,35 @@ object StatementParser {
         ),
         Triple(
             "Utilities", BudgetType.Needs,
-            listOf("electric", "utility", "water", "gas co", "internet", "comcast", "verizon", "t-mobile", "at&t"),
+            listOf(
+                "electric", "utility", "water", "gas co", "internet", "comcast", "verizon",
+                "t-mobile", "at&t", "energy",
+            ),
         ),
         Triple(
             "Transport", BudgetType.Needs,
-            listOf("uber", "lyft", "shell", "chevron", "gas station", "fuel", "transit", "parking", "metro"),
+            listOf(
+                "uber", "lyft", "shell", "chevron", "gas station", "fuel", "transit", "parking",
+                "metro", "ez tag", "toll", "car wash",
+            ),
         ),
         Triple(
             "Health", BudgetType.Needs,
-            listOf("pharmacy", "cvs", "walgreens", "clinic", "medical", "dental", "hospital"),
+            listOf("pharma", "cvs", "walgreens", "clinic", "medical", "dental", "hospital", "mychart", "eyecare"),
         ),
         Triple(
             "Dining", BudgetType.Wants,
-            listOf("restaurant", "cafe", "coffee", "starbucks", "mcdonald", "pizza", "grill", "sushi", "doordash"),
+            listOf(
+                "restaurant", "cafe", "coffee", "starbucks", "mcdonald", "pizza", "grill",
+                "sushi", "doordash", "grubhub", "burger", "chicken",
+            ),
         ),
         Triple(
             "Subscriptions", BudgetType.Wants,
-            listOf("netflix", "spotify", "hulu", "prime", "disney", "youtube", "subscription", "apple.com"),
+            listOf(
+                "netflix", "spotify", "hulu", "prime", "disney", "youtube", "subscription",
+                "apple.com", "hbomax", "hbo max", "peacock",
+            ),
         ),
         Triple(
             "Entertainment", BudgetType.Wants,
@@ -68,7 +113,10 @@ object StatementParser {
         ),
         Triple(
             "Shopping", BudgetType.Wants,
-            listOf("amazon", "target", "walmart", "best buy", "nike", "zara", "ebay", "etsy"),
+            listOf(
+                "amazon", "target", "walmart", "wal-mart", "best buy", "nike", "zara", "ebay",
+                "etsy", "temu", "dollartree", "dollar tree",
+            ),
         ),
         Triple(
             "Savings", BudgetType.Savings,
@@ -83,9 +131,39 @@ object StatementParser {
     fun parseCsv(csvContent: String): List<Transaction> =
         csvContent.lines().mapNotNull { parseCsvLine(it) }
 
-    /** Parses raw text extracted from a PDF bank statement. */
-    fun parsePdfText(text: String): List<Transaction> =
-        text.lines().mapNotNull { parseStatementLine(it) }
+    /** Document-level context inferred once per statement. */
+    private data class StatementContext(val referenceDate: Long, val isCardStatement: Boolean)
+
+    /** Parses raw text extracted from a PDF bank statement (text layer or OCR). */
+    fun parsePdfText(text: String): List<Transaction> {
+        val context = StatementContext(
+            referenceDate = inferReferenceDate(text),
+            isCardStatement = looksLikeCardStatement(text),
+        )
+        return text.lines().mapNotNull { parseStatementLine(it, context) }
+    }
+
+    /**
+     * Credit-card statements date transactions as month/day only. The year is
+     * taken from the latest plausible full date in the document (statement
+     * date, payment due date, …), falling back to today.
+     */
+    private fun inferReferenceDate(text: String): Long {
+        val now = Calendar.getInstance()
+        val earliest = (now.clone() as Calendar)
+            .apply { add(Calendar.YEAR, -REFERENCE_LOOKBACK_YEARS) }.timeInMillis
+        val latest = (now.clone() as Calendar)
+            .apply { add(Calendar.MONTH, REFERENCE_LOOKAHEAD_MONTHS) }.timeInMillis
+        return documentDate.findAll(text)
+            .mapNotNull { parseDate(it.value) }
+            .filter { it in earliest..latest }
+            .maxOrNull() ?: now.timeInMillis
+    }
+
+    private fun looksLikeCardStatement(text: String): Boolean {
+        val lower = text.lowercase()
+        return cardStatementMarkers.any { lower.contains(it) }
+    }
 
     private fun parseCsvLine(line: String): Transaction? {
         val parts = line.split(",").map { it.trim() }
@@ -102,22 +180,62 @@ object StatementParser {
         }
     }
 
-    private fun parseStatementLine(line: String): Transaction? {
+    private fun parseStatementLine(line: String, context: StatementContext): Transaction? {
         val match = statementLine.find(line) ?: return null
         val (dateStr, description, amountStr) = match.destructured
 
         val date = parseDate(dateStr)
+            ?: parseMonthDay(dateStr, context.referenceDate)
+            ?: return null
         // A null or unparsable amount folds into 0.0, which is rejected below.
         val amount = amountStr.replace(Regex("[^\\d.]"), "").toDoubleOrNull() ?: 0.0
         val merchant = cleanMerchant(description)
-        return if (date != null && amount != 0.0 && merchant.isNotBlank()) {
-            val negative = amountStr.contains("-") || amountStr.contains("(")
-            val (category, budgetType) =
-                guessCategory(merchant, isCredit = !negative && looksLikeIncome(merchant))
-            newTransaction(merchant, amount, date, category, budgetType)
-        } else {
+        return if (amount == 0.0 || merchant.isBlank() || isPaymentTransfer(description)) {
             null
+        } else {
+            val negative = amountStr.contains("-") || amountStr.contains("(")
+            val (category, budgetType) = classify(merchant, negative, context.isCardStatement)
+            newTransaction(merchant, amount, date, category, budgetType)
         }
+    }
+
+    /** Resolves a yearless month/day against the statement's reference date. */
+    private fun parseMonthDay(raw: String, referenceDate: Long): Long? {
+        val match = monthDayOnly.find(raw.trim()) ?: return null
+        val (month, day) = match.destructured
+        val referenceYear = Calendar.getInstance()
+            .apply { timeInMillis = referenceDate }
+            .get(Calendar.YEAR)
+        val format = SimpleDateFormat("M/d/yyyy", Locale.US).apply { isLenient = false }
+        val parsed = runCatching { format.parse("$month/$day/$referenceYear")?.time }
+            .getOrNull() ?: return null
+        val calendar = Calendar.getInstance().apply { timeInMillis = parsed }
+        // A month/day after the reference date belongs to the previous year
+        // (e.g. December purchases on a statement due in January).
+        if (calendar.timeInMillis > referenceDate) calendar.add(Calendar.YEAR, -1)
+        return atMidnight(calendar.timeInMillis)
+    }
+
+    private fun isPaymentTransfer(description: String): Boolean {
+        val lower = description.lowercase()
+        return paymentTransferKeywords.any { lower.contains(it) }
+    }
+
+    /**
+     * On credit-card statements a negative amount is a credit or refund; on
+     * bank statements income arrives as a positive deposit.
+     */
+    private fun classify(
+        merchant: String,
+        negative: Boolean,
+        isCardStatement: Boolean,
+    ): Pair<String, BudgetType> {
+        val isCredit = if (isCardStatement) {
+            negative || looksLikeIncome(merchant)
+        } else {
+            !negative && looksLikeIncome(merchant)
+        }
+        return guessCategory(merchant, isCredit)
     }
 
     private fun newTransaction(
@@ -178,16 +296,19 @@ object StatementParser {
 
     private fun parseDate(raw: String): Long? {
         val cleaned = raw.trim().replace(Regex("\\s+"), " ")
-        for (pattern in datePatterns) {
-            try {
-                val format = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
-                val parsed = format.parse(cleaned) ?: continue
-                return atMidnight(parsed.time)
-            } catch (ignored: ParseException) {
-                // Try the next pattern.
-            }
-        }
-        return null
+        return datePatterns.firstNotNullOfOrNull { pattern -> parseWithPattern(cleaned, pattern) }
+    }
+
+    private fun parseWithPattern(text: String, pattern: String): Long? {
+        val parsed = try {
+            SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }.parse(text)
+        } catch (ignored: ParseException) {
+            null
+        } ?: return null
+        // "yyyy" happily parses a two-digit year as e.g. 27 AD; skip such
+        // results so the "yy" pattern can window it correctly.
+        val year = Calendar.getInstance().apply { time = parsed }.get(Calendar.YEAR)
+        return if (year < MIN_PLAUSIBLE_YEAR) null else atMidnight(parsed.time)
     }
 
     /** Day precision keeps transaction hashes stable across re-imports. */
