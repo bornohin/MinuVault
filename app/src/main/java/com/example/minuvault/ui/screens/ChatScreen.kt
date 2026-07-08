@@ -154,10 +154,11 @@ private fun ChatHeader(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             val title = if (showHistory) "Chat History" else "AI Vault Assistant"
+            val activeId by ModelManager.activeModelId.collectAsState()
             val sub = if (showHistory) {
                 "$sessionsCount saved sessions"
             } else {
-                "${ModelManager.MODEL_FILE_NAME.substringBefore(".gguf")} · runs on your phone"
+                "${ModelManager.spec(activeId).displayName} · runs on your phone"
             }
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
             Text(sub, fontSize = 12.sp, color = c.textTertiary)
@@ -221,8 +222,9 @@ private fun ModelMissingView(onDownload: () -> Unit) {
         Icon(Icons.Default.CloudDownload, contentDescription = null, tint = c.accent, modifier = Modifier.size(36.dp))
         Spacer(modifier = Modifier.height(12.dp))
         Text("AI model not installed", color = c.textPrimary, fontWeight = FontWeight.Bold)
+        val spec = ModelManager.activeSpec
         Text(
-            "One-time download (${ModelManager.MODEL_SIZE_LABEL}) — runs fully offline afterwards.",
+            "One-time download (${spec.sizeLabel}) — runs fully offline afterwards.",
             color = c.textSecondary,
             fontSize = 12.sp,
         )
@@ -232,7 +234,7 @@ private fun ModelMissingView(onDownload: () -> Unit) {
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
         ) {
-            Text("Download AI Model", fontWeight = FontWeight.Bold)
+            Text("Download ${spec.displayName}", fontWeight = FontWeight.Bold)
         }
     }
 }

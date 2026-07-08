@@ -148,21 +148,29 @@ object TransactionRepository {
     private fun currentMonthKey(): Int = monthKey(System.currentTimeMillis())
 
     /**
-     * Dashboard aggregates anchored to the most recent month that actually
-     * contains transactions (never a future one). Imported statements always
-     * describe a past period, so anchoring to the calendar month would show
-     * an empty dashboard right after a successful import.
+     * The span of months containing transactions, capped at the current
+     * month. The upper bound is the default dashboard anchor: imported
+     * statements always describe a past period, so anchoring to the calendar
+     * month would show an empty dashboard right after a successful import.
      */
-    suspend fun getMonthlySummary(): MonthlySummary {
-        val all = getAll()
+    suspend fun getDataMonthRange(): IntRange {
         val currentKey = currentMonthKey()
-        val anchorKey = all.maxOfOrNull { monthKey(it.date) }?.coerceAtMost(currentKey) ?: currentKey
-        val anchorMonth = all.filter { monthKey(it.date) == anchorKey }
-        val previousMonth = all.filter { monthKey(it.date) == anchorKey - 1 }
+        val keys = getAll().map { monthKey(it.date) }
+        val latest = keys.maxOrNull()?.coerceAtMost(currentKey) ?: currentKey
+        val earliest = keys.minOrNull()?.coerceAtMost(latest) ?: latest
+        return earliest..latest
+    }
+
+    /** Dashboard aggregates for [anchorKey] (defaults to the latest data month). */
+    suspend fun getMonthlySummary(anchorKey: Int? = null): MonthlySummary {
+        val all = getAll()
+        val key = anchorKey ?: getDataMonthRange().last
+        val anchorMonth = all.filter { monthKey(it.date) == key }
+        val previousMonth = all.filter { monthKey(it.date) == key - 1 }
         return MonthlySummary(
-            year = anchorKey / MONTHS_PER_YEAR,
-            month = anchorKey % MONTHS_PER_YEAR,
-            isCurrentMonth = anchorKey == currentKey,
+            year = key / MONTHS_PER_YEAR,
+            month = key % MONTHS_PER_YEAR,
+            isCurrentMonth = key == currentMonthKey(),
             spend = spendOf(anchorMonth),
             previousSpend = spendOf(previousMonth),
             income = anchorMonth.filter { it.budgetType == BudgetType.Income }.sumOf { it.amount },

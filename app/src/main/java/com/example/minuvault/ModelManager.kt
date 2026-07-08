@@ -16,6 +16,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed class ModelState {
@@ -31,18 +33,70 @@ sealed class ModelState {
     data class Error(val message: String) : ModelState()
 }
 
+/** How the model expects its conversation formatted. */
+enum class PromptTemplate { ChatML, Phi3 }
+
 /**
- * Owns the on-device GGUF model lifecycle: presence check in [Context.getFilesDir],
- * secure (HTTPS-only, integrity-checked) download with resume support, and
- * deletion. The model file is always named exactly [MODEL_FILE_NAME].
+ * A downloadable on-device GGUF model. All models run through the same
+ * llama.cpp bridge on the CPU's ARM matrix extensions; smaller models trade
+ * answer quality for markedly faster responses.
+ */
+data class ModelSpec(
+    val id: String,
+    val displayName: String,
+    /** Short label for the status badge, e.g. "QWEN 2.5 · 1.5B". */
+    val badgeLabel: String,
+    val fileName: String,
+    val url: String,
+    val sizeLabel: String,
+    val description: String,
+    val template: PromptTemplate,
+)
+
+/**
+ * Owns the lifecycle of every supported GGUF model: presence checks in
+ * [Context.getFilesDir], secure (HTTPS-only, integrity-checked) downloads
+ * with resume support, deletion, and the user's active-model selection.
  */
 object ModelManager {
-    const val MODEL_FILE_NAME = "qwen2.5-3b.gguf"
-    const val MODEL_SIZE_LABEL = "~2.0 GB"
+    val models = listOf(
+        ModelSpec(
+            id = "qwen2.5-1.5b",
+            displayName = "Qwen 2.5 · 1.5B",
+            badgeLabel = "QWEN 2.5 · 1.5B",
+            fileName = "qwen2.5-1.5b.gguf",
+            url = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/" +
+                "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            sizeLabel = "~1.1 GB",
+            description = "Fastest answers. Good for quick category and total questions.",
+            template = PromptTemplate.ChatML,
+        ),
+        ModelSpec(
+            id = "qwen2.5-3b",
+            displayName = "Qwen 2.5 · 3B",
+            badgeLabel = "QWEN 2.5 · 3B",
+            fileName = "qwen2.5-3b.gguf",
+            url = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/" +
+                "qwen2.5-3b-instruct-q4_k_m.gguf",
+            sizeLabel = "~2.0 GB",
+            description = "Balanced quality and speed. The original MinuVault model.",
+            template = PromptTemplate.ChatML,
+        ),
+        ModelSpec(
+            id = "phi-3-mini",
+            displayName = "Phi-3 Mini · 3.8B",
+            badgeLabel = "PHI-3 · 3.8B",
+            fileName = "phi-3-mini.gguf",
+            url = "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/resolve/main/" +
+                "Phi-3-mini-4k-instruct-q4.gguf",
+            sizeLabel = "~2.3 GB",
+            description = "Highest answer quality, slowest. Microsoft's reasoning-tuned mini model.",
+            template = PromptTemplate.Phi3,
+        ),
+    )
 
     private const val TAG = "ModelManager"
-    private const val MODEL_URL =
-        "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf"
+    private const val DEFAULT_MODEL_ID = "qwen2.5-3b"
     private const val LEGACY_FILE_NAME = "qwen2.5-3b-instruct-q4_k_m.gguf"
     private const val CONNECT_TIMEOUT_MS = 15000
     private const val READ_TIMEOUT_MS = 30000
@@ -53,82 +107,129 @@ object ModelManager {
     private val GGUF_MAGIC = byteArrayOf(0x47, 0x47, 0x55, 0x46) // "GGUF"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var downloadJob: Job? = null
+    private val downloadJobs = mutableMapOf<String, Job>()
 
-    lateinit var modelFile: File
-        private set
-    private lateinit var partFile: File
+    private lateinit var filesDir: File
 
-    private val _state = MutableStateFlow<ModelState>(ModelState.Checking)
-    val state: StateFlow<ModelState> = _state.asStateFlow()
+    private val _states = MutableStateFlow<Map<String, ModelState>>(
+        models.associate { it.id to ModelState.Checking }
+    )
+
+    /** Per-model install/download state, keyed by [ModelSpec.id]. */
+    val states: StateFlow<Map<String, ModelState>> = _states.asStateFlow()
+
+    private val _activeModelId = MutableStateFlow(DEFAULT_MODEL_ID)
+    val activeModelId: StateFlow<String> = _activeModelId.asStateFlow()
+
+    /** State of the currently selected model — what the chat engine runs on. */
+    val state: StateFlow<ModelState> =
+        combine(_states, _activeModelId) { all, active -> all[active] ?: ModelState.Missing }
+            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, ModelState.Checking)
+
+    val activeSpec: ModelSpec
+        get() = spec(_activeModelId.value)
+
+    val activeModelFile: File
+        get() = fileFor(activeSpec)
+
+    fun spec(id: String): ModelSpec = models.first { it.id == id }
+
+    fun fileFor(spec: ModelSpec): File = File(filesDir, spec.fileName)
+
+    private fun partFileFor(spec: ModelSpec): File = File(filesDir, "${spec.fileName}.part")
 
     fun init(context: Context) {
-        if (::modelFile.isInitialized) return
-        modelFile = File(context.filesDir, MODEL_FILE_NAME)
-        partFile = File(context.filesDir, "$MODEL_FILE_NAME.part")
+        if (::filesDir.isInitialized) return
+        filesDir = context.applicationContext.filesDir
+        _activeModelId.value = SettingsRepository.readActiveModelId() ?: DEFAULT_MODEL_ID
         val legacy = context.getExternalFilesDir(null)?.let { File(it, LEGACY_FILE_NAME) }
-        if (!modelFile.exists() && legacy?.exists() == true) {
-            scope.launch { migrateLegacyModel(legacy) }
+        val qwen3b = spec(DEFAULT_MODEL_ID)
+        if (!fileFor(qwen3b).exists() && legacy?.exists() == true) {
+            scope.launch { migrateLegacyModel(legacy, qwen3b) }
         } else {
-            refresh()
+            refreshAll()
         }
     }
 
-    /** Re-checks the filesDir for the model and updates [state]. */
-    fun refresh() {
-        if (_state.value is ModelState.Downloading) return
-        _state.value = if (modelFile.exists() && modelFile.length() > 0) {
-            ModelState.Ready
-        } else {
-            ModelState.Missing
+    /** Re-checks every model file on disk and updates [states]. */
+    fun refreshAll() {
+        _states.value = models.associate { spec ->
+            val current = _states.value[spec.id]
+            spec.id to if (current is ModelState.Downloading) {
+                current
+            } else if (fileFor(spec).exists() && fileFor(spec).length() > 0) {
+                ModelState.Ready
+            } else {
+                ModelState.Missing
+            }
         }
+    }
+
+    private fun update(id: String, newState: ModelState) {
+        _states.value = _states.value.toMutableMap().apply { put(id, newState) }
+    }
+
+    /** Selects which installed model the chat engine should use. */
+    fun setActiveModel(id: String) {
+        if (models.none { it.id == id }) return
+        _activeModelId.value = id
+        SettingsRepository.saveActiveModelId(id)
     }
 
     /** Moves a model downloaded by older builds (external storage, HF filename) into filesDir. */
-    private fun migrateLegacyModel(legacy: File) {
+    private fun migrateLegacyModel(legacy: File, spec: ModelSpec) {
+        val target = fileFor(spec)
         runCatching {
-            if (!legacy.renameTo(modelFile)) {
+            if (!legacy.renameTo(target)) {
                 // Different mount points: stream-copy, then remove the original.
                 legacy.inputStream().use { input ->
-                    modelFile.outputStream().use { output -> input.copyTo(output) }
+                    target.outputStream().use { output -> input.copyTo(output) }
                 }
                 legacy.delete()
             }
         }.onFailure {
             Log.w(TAG, "Legacy model migration failed", it)
-            modelFile.delete()
+            target.delete()
         }
-        refresh()
+        refreshAll()
     }
 
-    fun startDownload() {
-        if (_state.value is ModelState.Downloading) return
-        downloadJob = scope.launch {
+    fun startDownload(id: String) {
+        val spec = spec(id)
+        if (_states.value[id] is ModelState.Downloading) return
+        downloadJobs[id] = scope.launch {
             try {
-                runDownload()
+                runDownload(spec)
             } catch (e: IOException) {
-                Log.e(TAG, "Model download failed", e)
-                _state.value = ModelState.Error(e.message ?: "Download failed")
+                Log.e(TAG, "Model download failed: $id", e)
+                update(id, ModelState.Error(e.message ?: "Download failed"))
             }
         }
     }
 
-    fun cancelDownload() {
-        downloadJob?.cancel()
-        downloadJob = null
+    fun cancelDownload(id: String) {
+        downloadJobs.remove(id)?.cancel()
         // The .part file is kept so the next attempt resumes where it stopped.
-        refresh()
+        val spec = spec(id)
+        update(id, if (fileFor(spec).exists()) ModelState.Ready else ModelState.Missing)
     }
 
-    fun deleteModel() {
-        cancelDownload()
-        modelFile.delete()
-        partFile.delete()
-        _state.value = ModelState.Missing
+    fun deleteModel(id: String) {
+        cancelDownload(id)
+        val spec = spec(id)
+        fileFor(spec).delete()
+        partFileFor(spec).delete()
+        update(id, ModelState.Missing)
+        // Keep the chat working: fall back to any other installed model.
+        if (_activeModelId.value == id) {
+            _states.value.entries
+                .firstOrNull { it.value is ModelState.Ready }
+                ?.let { setActiveModel(it.key) }
+        }
     }
 
-    private fun openConnection(resumeFrom: Long): HttpURLConnection {
-        val url = URL(MODEL_URL)
+    private fun openConnection(spec: ModelSpec, resumeFrom: Long): HttpURLConnection {
+        val url = URL(spec.url)
         require(url.protocol == "https") { "Model must be fetched over HTTPS" }
         val connection = url.openConnection() as HttpsURLConnection
         connection.connectTimeout = CONNECT_TIMEOUT_MS
@@ -140,11 +241,12 @@ object ModelManager {
         return connection
     }
 
-    private suspend fun runDownload() {
+    private suspend fun runDownload(spec: ModelSpec) {
+        val partFile = partFileFor(spec)
         var resumeFrom = if (partFile.exists()) partFile.length() else 0L
-        _state.value = ModelState.Downloading(0f, resumeFrom, 0L)
+        update(spec.id, ModelState.Downloading(0f, resumeFrom, 0L))
 
-        val connection = openConnection(resumeFrom)
+        val connection = openConnection(spec, resumeFrom)
         try {
             when (connection.responseCode) {
                 HTTP_PARTIAL -> Unit
@@ -152,24 +254,30 @@ object ModelManager {
                 else -> throw IOException("Server returned HTTP ${connection.responseCode}")
             }
             val totalBytes = connection.contentLengthLong.let { if (it > 0) it + resumeFrom else 0L }
-            copyBody(connection, resumeFrom, totalBytes)
-            finalizeDownload(totalBytes)
+            copyBody(spec, connection, resumeFrom, totalBytes)
+            finalizeDownload(spec, totalBytes)
         } finally {
             connection.disconnect()
         }
     }
 
-    private suspend fun copyBody(connection: HttpURLConnection, startAt: Long, totalBytes: Long) {
-        RandomAccessFile(partFile, "rw").use { output ->
+    private suspend fun copyBody(
+        spec: ModelSpec,
+        connection: HttpURLConnection,
+        startAt: Long,
+        totalBytes: Long,
+    ) {
+        RandomAccessFile(partFileFor(spec), "rw").use { output ->
             output.setLength(startAt)
             output.seek(startAt)
             connection.inputStream.use { input ->
-                copyStream(input, output, startAt, totalBytes)
+                copyStream(spec, input, output, startAt, totalBytes)
             }
         }
     }
 
     private suspend fun copyStream(
+        spec: ModelSpec,
         input: java.io.InputStream,
         output: RandomAccessFile,
         startAt: Long,
@@ -187,12 +295,13 @@ object ModelManager {
             if (downloaded - lastReported >= PROGRESS_UPDATE_BYTES) {
                 lastReported = downloaded
                 val progress = if (totalBytes > 0) downloaded.toFloat() / totalBytes else 0f
-                _state.value = ModelState.Downloading(progress, downloaded, totalBytes)
+                update(spec.id, ModelState.Downloading(progress, downloaded, totalBytes))
             }
         }
     }
 
-    private fun finalizeDownload(expectedBytes: Long) {
+    private fun finalizeDownload(spec: ModelSpec, expectedBytes: Long) {
+        val partFile = partFileFor(spec)
         val problem = when {
             expectedBytes > 0 && partFile.length() < expectedBytes ->
                 "Connection lost before the download finished"
@@ -203,11 +312,16 @@ object ModelManager {
             else -> null
         }
         if (problem != null) throw IOException(problem)
-        modelFile.delete()
-        if (!partFile.renameTo(modelFile)) {
+        val target = fileFor(spec)
+        target.delete()
+        if (!partFile.renameTo(target)) {
             throw IOException("Could not finalize the model file")
         }
-        _state.value = ModelState.Ready
+        update(spec.id, ModelState.Ready)
+        // First installed model becomes active automatically.
+        if (_states.value[_activeModelId.value] !is ModelState.Ready) {
+            setActiveModel(spec.id)
+        }
     }
 
     private fun looksLikeGguf(file: File): Boolean = runCatching {

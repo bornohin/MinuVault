@@ -19,6 +19,7 @@ object SettingsRepository {
     private const val KEY_MONTHLY_BUDGET = "monthly_budget"
     private const val KEY_CATEGORY_LIMITS = "category_limits"
     private const val KEY_LIMITS_SEEDED = "category_limits_seeded"
+    private const val KEY_ACTIVE_MODEL = "active_model_id"
 
     private val DEFAULT_LIMITS = mapOf("Groceries" to 500.0, "Dining" to 200.0, "Transport" to 150.0)
 
@@ -82,6 +83,13 @@ object SettingsRepository {
         val json = JSONObject()
         limits.forEach { (category, cap) -> json.put(category, cap) }
         prefs.edit().putString(KEY_CATEGORY_LIMITS, json.toString()).apply()
+    }
+
+    // Owned by ModelManager; plain read/write so init order doesn't matter.
+    fun readActiveModelId(): String? = prefs.getString(KEY_ACTIVE_MODEL, null)
+
+    fun saveActiveModelId(id: String) {
+        prefs.edit().putString(KEY_ACTIVE_MODEL, id).apply()
     }
 
     private fun readCategoryLimits(): Map<String, Double> = runCatching {

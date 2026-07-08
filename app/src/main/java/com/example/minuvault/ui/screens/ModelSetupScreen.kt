@@ -1,9 +1,5 @@
 package com.example.minuvault.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,8 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
@@ -25,9 +23,6 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -37,45 +32,49 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.minuvault.ModelManager
+import com.example.minuvault.ModelSpec
 import com.example.minuvault.ModelState
+import com.example.minuvault.ui.components.MinuCard
 import com.example.minuvault.ui.theme.MinuTheme
 
 private const val BYTES_PER_MB = 1024f * 1024f
 private const val PERCENT = 100
 
 /**
- * Dedicated FTUE screen for fetching the on-device AI model
- * (qwen2.5-3b.gguf) into the app's private files directory.
+ * Dedicated FTUE screen for installing an on-device AI model. Any one model
+ * is enough to unlock the assistant; more can be added later in Settings.
  */
 @Composable
 fun ModelSetupScreen(onContinue: () -> Unit) {
     val c = MinuTheme.palette
-    val state by ModelManager.state.collectAsState()
+    val states by ModelManager.states.collectAsState()
+    val anyReady = states.values.any { it is ModelState.Ready }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(c.background)
             .systemBarsPadding()
-            .padding(24.dp),
+            .padding(24.dp)
+            .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(modifier = Modifier.weight(1f))
-
+        Spacer(modifier = Modifier.height(24.dp))
         Box(
             modifier = Modifier
-                .size(96.dp)
+                .size(80.dp)
                 .background(c.accent.copy(alpha = 0.12f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Default.Shield, contentDescription = null, tint = c.accent, modifier = Modifier.size(40.dp))
+            Icon(Icons.Default.Shield, contentDescription = null, tint = c.accent, modifier = Modifier.size(34.dp))
         }
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
         Text(
             "Set up your private AI",
             fontSize = 26.sp,
@@ -83,170 +82,134 @@ fun ModelSetupScreen(onContinue: () -> Unit) {
             color = c.textPrimary,
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         Text(
-            "MinuVault uses a local AI model to answer questions about your money. " +
-                "This is a one-time download — after it finishes, the AI runs fully " +
-                "offline and your data never leaves this device.",
+            "Pick a model to run on this phone. One download is enough — " +
+                "smaller models answer faster, bigger ones answer better. " +
+                "After the download, everything runs fully offline.",
             fontSize = 14.sp,
             color = c.textSecondary,
             textAlign = TextAlign.Center,
             lineHeight = 21.sp,
         )
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
-        ModelInfoCard()
-        Spacer(modifier = Modifier.height(24.dp))
-
-        AnimatedContent(
-            targetState = state,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "modelSetupState",
-        ) { modelState ->
-            ModelSetupActions(modelState, onContinue)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ModelManager.models.forEach { spec ->
+                ModelChoiceCard(spec, states[spec.id] ?: ModelState.Checking)
+            }
         }
 
-        Spacer(modifier = Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun ModelInfoCard() {
-    val c = MinuTheme.palette
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = c.surface),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            InfoRow("Model", "Qwen 2.5 · 3B Instruct")
-            InfoRow("File", ModelManager.MODEL_FILE_NAME)
-            InfoRow("Download size", ModelManager.MODEL_SIZE_LABEL)
-            InfoRow("Storage", "Private app storage only")
-        }
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    val c = MinuTheme.palette
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, fontSize = 13.sp, color = c.textSecondary)
-        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
-    }
-}
-
-@Composable
-private fun ModelSetupActions(state: ModelState, onContinue: () -> Unit) {
-    when (state) {
-        is ModelState.Missing -> MissingActions(onContinue)
-        is ModelState.Downloading -> DownloadingActions(state, onContinue)
-        is ModelState.Ready -> ReadyActions(onContinue)
-        is ModelState.Error -> ErrorActions(state.message, onContinue)
-        is ModelState.Checking -> CircularProgressIndicator(color = MinuTheme.palette.accent)
-    }
-}
-
-@Composable
-private fun MissingActions(onSkip: () -> Unit) {
-    val c = MinuTheme.palette
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Button(
-            onClick = { ModelManager.startDownload() },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
-        ) {
-            Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(modifier = Modifier.size(8.dp))
-            Text("Download AI Model", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        }
-        TextButton(onClick = onSkip) {
-            Text("Not now — I'll track expenses without AI", color = c.textSecondary, fontSize = 13.sp)
-        }
-    }
-}
-
-@Composable
-private fun DownloadingActions(state: ModelState.Downloading, onContinue: () -> Unit) {
-    val c = MinuTheme.palette
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        LinearProgressIndicator(
-            progress = { state.progress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp),
-            color = c.accent,
-            trackColor = c.outline,
-            strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        val downloadedMb = state.downloadedBytes / BYTES_PER_MB
-        val totalMb = state.totalBytes / BYTES_PER_MB
-        val label = if (state.totalBytes > 0) {
-            "%.0f MB of %.0f MB · %d%%".format(downloadedMb, totalMb, (state.progress * PERCENT).toInt())
+        Spacer(modifier = Modifier.height(20.dp))
+        if (anyReady) {
+            Button(
+                onClick = onContinue,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
+            ) {
+                Text("Continue", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
         } else {
-            "%.0f MB downloaded".format(downloadedMb)
-        }
-        Text(label, fontSize = 13.sp, color = c.textSecondary)
-        Row {
-            TextButton(onClick = { ModelManager.cancelDownload() }) {
-                Text("Pause", color = c.negative)
-            }
             TextButton(onClick = onContinue) {
-                Text("Continue in background", color = c.textSecondary)
+                Text("Not now — I'll track expenses without AI", color = c.textSecondary, fontSize = 13.sp)
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun ModelChoiceCard(spec: ModelSpec, state: ModelState) {
+    val c = MinuTheme.palette
+    MinuCard(
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            horizontal = 18.dp, vertical = 14.dp,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.padding(end = 10.dp)) {
+                Text(spec.displayName, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = c.textPrimary)
+                Text(spec.sizeLabel, fontSize = 11.5.sp, color = c.textTertiary)
+            }
+            ModelChoiceAction(spec, state)
+        }
+        Text(
+            spec.description,
+            fontSize = 12.sp,
+            color = c.textSecondary,
+            lineHeight = 17.sp,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        if (state is ModelState.Downloading) {
+            Spacer(modifier = Modifier.height(10.dp))
+            LinearProgressIndicator(
+                progress = { state.progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp),
+                color = c.accent,
+                trackColor = c.outline,
+                strokeCap = StrokeCap.Round,
+            )
+            val downloadedMb = state.downloadedBytes / BYTES_PER_MB
+            val totalMb = state.totalBytes / BYTES_PER_MB
+            val label = if (state.totalBytes > 0) {
+                "%.0f MB of %.0f MB · %d%%".format(downloadedMb, totalMb, (state.progress * PERCENT).toInt())
+            } else {
+                "%.0f MB downloaded".format(downloadedMb)
+            }
+            Text(label, fontSize = 11.5.sp, color = c.textSecondary, modifier = Modifier.padding(top = 6.dp))
+        }
+        if (state is ModelState.Error) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Icon(
+                    Icons.Default.ErrorOutline,
+                    contentDescription = null,
+                    tint = c.negative,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(state.message, color = c.negative, fontSize = 11.5.sp)
             }
         }
     }
 }
 
 @Composable
-private fun ReadyActions(onContinue: () -> Unit) {
+private fun ModelChoiceAction(spec: ModelSpec, state: ModelState) {
     val c = MinuTheme.palette
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = c.positive)
-            Spacer(modifier = Modifier.size(8.dp))
-            Text("AI model ready", color = c.positive, fontWeight = FontWeight.Bold)
+    when (state) {
+        is ModelState.Ready -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Default.CheckCircle,
+                contentDescription = null,
+                tint = c.positive,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.size(5.dp))
+            Text("Installed", color = c.positive, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(
-            onClick = onContinue,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
+        is ModelState.Downloading -> TextButton(onClick = { ModelManager.cancelDownload(spec.id) }) {
+            Text("Pause", color = c.negative, fontSize = 12.sp)
+        }
+        else -> Button(
+            onClick = { ModelManager.startDownload(spec.id) },
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = c.accent.copy(alpha = 0.16f),
+                contentColor = c.accent,
+            ),
         ) {
-            Text("Continue", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-@Composable
-private fun ErrorActions(message: String, onSkip: () -> Unit) {
-    val c = MinuTheme.palette
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = c.negative)
-            Spacer(modifier = Modifier.size(8.dp))
-            Text(message, color = c.negative, fontSize = 13.sp)
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(
-            onClick = { ModelManager.startDownload() },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
-        ) {
-            Text("Retry Download", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        }
-        TextButton(onClick = onSkip) {
-            Text("Skip for now", color = c.textSecondary, fontSize = 13.sp)
+            Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(modifier = Modifier.size(6.dp))
+            Text(if (state is ModelState.Error) "Retry" else "Get", fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -61,6 +62,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val llamaEngine = LlamaEngine()
     private var engineLoaded = false
+    private var loadedModelId: String? = null
     private val historyFile = File(application.filesDir, "chat_history_sessions.json")
 
     init {
@@ -68,31 +70,39 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         observeModelState()
     }
 
-    /** Mirrors ModelManager state into chat UI state and (un)loads the engine. */
+    /**
+     * Mirrors the active model's state into chat UI state and (re)loads the
+     * engine — including when the user switches to a different installed model.
+     */
     private fun observeModelState() {
         viewModelScope.launch {
-            ModelManager.state.collect { modelState ->
-                when (modelState) {
-                    is ModelState.Ready -> if (!engineLoaded) initEngine()
-                    is ModelState.Missing -> {
-                        unloadEngineIfNeeded()
-                        _uiState.value = ChatUiState.ModelMissing
+            combine(ModelManager.state, ModelManager.activeModelId) { state, id -> state to id }
+                .collect { (modelState, modelId) ->
+                    when (modelState) {
+                        is ModelState.Ready ->
+                            if (!engineLoaded || loadedModelId != modelId) initEngine(modelId)
+                        is ModelState.Missing -> {
+                            unloadEngineIfNeeded()
+                            _uiState.value = ChatUiState.ModelMissing
+                        }
+                        is ModelState.Downloading ->
+                            _uiState.value = ChatUiState.Downloading(modelState.progress)
+                        is ModelState.Error -> _uiState.value = ChatUiState.Error(modelState.message)
+                        is ModelState.Checking -> _uiState.value = ChatUiState.Idle
                     }
-                    is ModelState.Downloading -> _uiState.value = ChatUiState.Downloading(modelState.progress)
-                    is ModelState.Error -> _uiState.value = ChatUiState.Error(modelState.message)
-                    is ModelState.Checking -> _uiState.value = ChatUiState.Idle
                 }
-            }
         }
     }
 
-    private suspend fun initEngine() {
+    private suspend fun initEngine(modelId: String) {
         _uiState.value = ChatUiState.Loading
+        unloadEngineIfNeeded()
         val success = withContext(Dispatchers.IO) {
-            llamaEngine.initModel(ModelManager.modelFile.absolutePath)
+            llamaEngine.initModel(ModelManager.fileFor(ModelManager.spec(modelId)).absolutePath)
         }
         if (success) {
             engineLoaded = true
+            loadedModelId = modelId
             _uiState.value = ChatUiState.Ready
             if (_currentSessionId.value == null && _sessions.value.isNotEmpty()) {
                 _currentSessionId.value = _sessions.value.first().id
@@ -110,7 +120,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadModel() {
-        ModelManager.startDownload()
+        ModelManager.startDownload(ModelManager.activeModelId.value)
     }
 
     private fun loadHistory() {
@@ -292,21 +302,40 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Formats the conversation for the loaded model's expected template. */
+    private fun buildPrompt(systemText: String, messages: List<ChatMessage>): String {
+        val template = loadedModelId?.let { ModelManager.spec(it).template } ?: PromptTemplate.ChatML
+        val builder = StringBuilder()
+        when (template) {
+            PromptTemplate.ChatML -> {
+                builder.append("<|im_start|>system\n$systemText<|im_end|>\n")
+                messages.forEach { msg ->
+                    val role = if (msg.isUser) "user" else "assistant"
+                    builder.append("<|im_start|>$role\n${msg.text}<|im_end|>\n")
+                }
+                builder.append("<|im_start|>assistant\n")
+            }
+            PromptTemplate.Phi3 -> {
+                builder.append("<|system|>\n$systemText<|end|>\n")
+                messages.forEach { msg ->
+                    val role = if (msg.isUser) "user" else "assistant"
+                    builder.append("<|$role|>\n${msg.text}<|end|>\n")
+                }
+                builder.append("<|assistant|>\n")
+            }
+        }
+        return builder.toString()
+    }
+
     private suspend fun performInference(sessionId: String, updatedMessages: List<ChatMessage>) {
         try {
-            val builder = StringBuilder()
-            builder.append("<|im_start|>system\nYou are a financial assistant for MinuVault. ")
-            builder.append("Answer using ONLY this transaction data:\n${buildFinancialContext()}")
-            builder.append("Answer concisely about the user's spending.\n<|im_end|>\n")
-
-            updatedMessages.takeLast(LAST_N_MESSAGES).forEach { msg ->
-                val role = if (msg.isUser) "user" else "assistant"
-                builder.append("<|im_start|>$role\n${msg.text}<|im_end|>\n")
-            }
-            builder.append("<|im_start|>assistant\n")
+            val systemText = "You are a financial assistant for MinuVault. " +
+                "Answer using ONLY this transaction data:\n${buildFinancialContext()}" +
+                "Answer concisely about the user's spending.\n"
+            val prompt = buildPrompt(systemText, updatedMessages.takeLast(LAST_N_MESSAGES))
 
             val startedAt = System.currentTimeMillis()
-            val response = llamaEngine.completion(builder.toString())
+            val response = llamaEngine.completion(prompt)
             val aiMsg = ChatMessage(
                 text = response.trim(),
                 isUser = false,

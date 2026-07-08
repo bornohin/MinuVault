@@ -89,9 +89,10 @@ fun MinuCard(
 fun TopPrivacyHeader() {
     val c = MinuTheme.palette
     val modelState by ModelManager.state.collectAsState()
+    val activeId by ModelManager.activeModelId.collectAsState()
 
     val (dotColor, label) = when (modelState) {
-        is ModelState.Ready -> c.accent to "QWEN 2.5 · 3B"
+        is ModelState.Ready -> c.accent to ModelManager.spec(activeId).badgeLabel
         is ModelState.Downloading -> c.warn to "FETCHING MODEL"
         is ModelState.Checking -> c.textTertiary to "STARTING"
         else -> c.negative to "AI OFFLINE"

@@ -3,6 +3,7 @@ package com.example.minuvault
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.Calendar
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -23,25 +24,48 @@ data class DashboardUiState(
     val categorySpend: Map<String, Double> = emptyMap(),
     val monthlyBudget: Double? = null,
     val categoryLimits: Map<String, Double> = emptyMap(),
+    /** Whether older/newer months with data exist relative to the anchor. */
+    val canGoPrevious: Boolean = false,
+    val canGoNext: Boolean = false,
 )
 
 class DashboardViewModel : ViewModel() {
+
+    /** User-chosen anchor month; null follows the latest month with data. */
+    private val selectedMonthKey = MutableStateFlow<Int?>(null)
 
     val state: StateFlow<DashboardUiState> = combine(
         TransactionRepository.getAllFlow(),
         SettingsRepository.monthlyBudget,
         SettingsRepository.categoryLimits,
-    ) { transactions, monthlyBudget, categoryLimits ->
-        buildState(transactions, monthlyBudget, categoryLimits)
+        selectedMonthKey,
+    ) { transactions, monthlyBudget, categoryLimits, selectedKey ->
+        buildState(transactions, monthlyBudget, categoryLimits, selectedKey)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(FLOW_STOP_TIMEOUT_MS), DashboardUiState())
+
+    fun previousMonth() {
+        val summary = state.value.summary ?: return
+        if (state.value.canGoPrevious) {
+            selectedMonthKey.value = summary.year * MONTHS_PER_YEAR + summary.month - 1
+        }
+    }
+
+    fun nextMonth() {
+        val summary = state.value.summary ?: return
+        if (state.value.canGoNext) {
+            selectedMonthKey.value = summary.year * MONTHS_PER_YEAR + summary.month + 1
+        }
+    }
 
     private suspend fun buildState(
         transactions: List<Transaction>,
         monthlyBudget: Double?,
         categoryLimits: Map<String, Double>,
+        selectedKey: Int?,
     ): DashboardUiState {
-        val summary = TransactionRepository.getMonthlySummary()
-        val anchorKey = summary.year * MONTHS_PER_YEAR + summary.month
+        val monthRange = TransactionRepository.getDataMonthRange()
+        val anchorKey = selectedKey?.coerceIn(monthRange.first, monthRange.last) ?: monthRange.last
+        val summary = TransactionRepository.getMonthlySummary(anchorKey)
         val expenses = transactions.filter { it.budgetType != BudgetType.Income }
         val byMonth = expenses.groupBy { monthKey(it.date) }
 
@@ -64,6 +88,8 @@ class DashboardViewModel : ViewModel() {
             categorySpend = categorySpend,
             monthlyBudget = monthlyBudget,
             categoryLimits = categoryLimits,
+            canGoPrevious = anchorKey > monthRange.first,
+            canGoNext = anchorKey < monthRange.last,
         )
     }
 

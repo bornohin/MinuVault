@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DonutLarge
 import androidx.compose.material.icons.filled.UploadFile
@@ -122,7 +123,18 @@ private fun DashboardContent(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { state.summary?.let { HeroCard(it, state.monthlyBudget) } }
+        item {
+            state.summary?.let {
+                HeroCard(
+                    summary = it,
+                    monthlyBudget = state.monthlyBudget,
+                    canGoPrevious = state.canGoPrevious,
+                    canGoNext = state.canGoNext,
+                    onPrevious = { viewModel.previousMonth() },
+                    onNext = { viewModel.nextMonth() },
+                )
+            }
+        }
         item { state.summary?.let { AllocationCard(it, onOpenDetail) } }
         item { TrendCard(state.trend) }
         item { BudgetsCard(state) }
@@ -150,7 +162,14 @@ private fun heroTitle(summary: MonthlySummary): String {
 }
 
 @Composable
-private fun HeroCard(summary: MonthlySummary, monthlyBudget: Double?) {
+private fun HeroCard(
+    summary: MonthlySummary,
+    monthlyBudget: Double?,
+    canGoPrevious: Boolean,
+    canGoNext: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+) {
     val c = MinuTheme.palette
     Column(
         modifier = Modifier
@@ -160,8 +179,32 @@ private fun HeroCard(summary: MonthlySummary, monthlyBudget: Double?) {
             .border(1.dp, c.cardBorder, RoundedCornerShape(26.dp))
             .padding(22.dp),
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(heroTitle(summary), style = MinuType.sectionLabel, color = c.textSecondary)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MonthChevron(
+                    icon = Icons.Default.ChevronLeft,
+                    enabled = canGoPrevious,
+                    contentDescription = "Previous month",
+                    onClick = onPrevious,
+                )
+                AnimatedContent(
+                    targetState = heroTitle(summary),
+                    transitionSpec = { fadeIn(tween(MODE_FADE_IN_MS)) togetherWith fadeOut(tween(MODE_FADE_OUT_MS)) },
+                    label = "heroMonth",
+                ) { title ->
+                    Text(title, style = MinuType.sectionLabel, color = c.textSecondary)
+                }
+                MonthChevron(
+                    icon = Icons.Default.ChevronRight,
+                    enabled = canGoNext,
+                    contentDescription = "Next month",
+                    onClick = onNext,
+                )
+            }
             monthlyBudget?.let {
                 Text(
                     "of $${"%,.0f".format(it)} budget",
@@ -206,6 +249,26 @@ private fun HeroCard(summary: MonthlySummary, monthlyBudget: Double?) {
             )
         }
     }
+}
+
+@Composable
+private fun MonthChevron(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    enabled: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    val c = MinuTheme.palette
+    Icon(
+        icon,
+        contentDescription = contentDescription,
+        tint = if (enabled) c.textSecondary else c.textFaint.copy(alpha = 0.4f),
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(2.dp)
+            .size(20.dp),
+    )
 }
 
 @Composable

@@ -13,7 +13,8 @@ private const val FLOW_STOP_TIMEOUT_MS = 5000L
 
 class SettingsViewModel : ViewModel() {
     val themeMode: StateFlow<ThemeMode> = SettingsRepository.themeMode
-    val modelState: StateFlow<ModelState> = ModelManager.state
+    val modelStates: StateFlow<Map<String, ModelState>> = ModelManager.states
+    val activeModelId: StateFlow<String> = ModelManager.activeModelId
     val monthlyBudget: StateFlow<Double?> = SettingsRepository.monthlyBudget
     val categoryLimits: StateFlow<Map<String, Double>> = SettingsRepository.categoryLimits
 
@@ -30,9 +31,11 @@ class SettingsViewModel : ViewModel() {
 
     fun setCategoryLimit(category: String, cap: Double?) = SettingsRepository.setCategoryLimit(category, cap)
 
-    fun downloadModel() = ModelManager.startDownload()
+    fun downloadModel(id: String) = ModelManager.startDownload(id)
 
-    fun deleteModel() = ModelManager.deleteModel()
+    fun deleteModel(id: String) = ModelManager.deleteModel(id)
+
+    fun setActiveModel(id: String) = ModelManager.setActiveModel(id)
 
     fun saveCategory(name: String, budgetType: BudgetType) {
         val trimmed = name.trim()

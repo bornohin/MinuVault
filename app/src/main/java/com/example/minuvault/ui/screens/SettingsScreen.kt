@@ -27,6 +27,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -50,13 +52,13 @@ import androidx.compose.ui.unit.sp
 import com.example.minuvault.BudgetType
 import com.example.minuvault.Category
 import com.example.minuvault.ModelManager
+import com.example.minuvault.ModelSpec
 import com.example.minuvault.ModelState
 import com.example.minuvault.SettingsViewModel
 import com.example.minuvault.ui.theme.MinuTheme
 import com.example.minuvault.ui.theme.ThemeMode
 
 private const val PERCENT = 100
-private const val BYTES_PER_GB = 1024f * 1024f * 1024f
 
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel) {
@@ -133,106 +135,129 @@ private fun AppearanceSection(viewModel: SettingsViewModel) {
     }
 }
 
-// --- AI MODEL ---
+// --- AI MODELS ---
 
 @Composable
 private fun ModelSection(viewModel: SettingsViewModel) {
     val c = MinuTheme.palette
-    val state by viewModel.modelState.collectAsState()
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val states by viewModel.modelStates.collectAsState()
+    val activeId by viewModel.activeModelId.collectAsState()
+    var deleteCandidate by remember { mutableStateOf<String?>(null) }
 
-    SettingsCard("AI Model") {
-        ModelStatusRow(state)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            when (state) {
-                is ModelState.Ready -> {
-                    TextButton(onClick = { showDeleteConfirm = true }) {
-                        Text("Delete model", color = c.negative, fontSize = 13.sp)
-                    }
-                }
-                is ModelState.Missing, is ModelState.Error -> {
-                    TextButton(onClick = { viewModel.downloadModel() }) {
-                        Text("Download (${ModelManager.MODEL_SIZE_LABEL})", color = c.accent, fontSize = 13.sp)
-                    }
-                }
-                is ModelState.Downloading -> {
-                    TextButton(onClick = { ModelManager.cancelDownload() }) {
-                        Text("Pause download", color = c.negative, fontSize = 13.sp)
-                    }
-                }
-                is ModelState.Checking -> Unit
-            }
+    SettingsCard("AI Models") {
+        Text(
+            "Install one or more models and pick which one answers your questions. " +
+                "Smaller models respond faster; larger ones reason better.",
+            fontSize = 12.sp,
+            color = c.textSecondary,
+            lineHeight = 17.sp,
+        )
+        ModelManager.models.forEach { spec ->
+            ModelRow(
+                spec = spec,
+                state = states[spec.id] ?: ModelState.Checking,
+                isActive = spec.id == activeId,
+                onSelect = { viewModel.setActiveModel(spec.id) },
+                onDownload = { viewModel.downloadModel(spec.id) },
+                onPause = { ModelManager.cancelDownload(spec.id) },
+                onDelete = { deleteCandidate = spec.id },
+            )
         }
     }
 
-    if (showDeleteConfirm) {
+    deleteCandidate?.let { id ->
+        val spec = ModelManager.spec(id)
         ConfirmDialog(
-            title = "Delete AI model?",
-            body = "This frees about 2 GB of storage. The Ask tab will stop working " +
-                "until you download the model again. Your transactions are not affected.",
+            title = "Delete ${spec.displayName}?",
+            body = "This frees ${spec.sizeLabel} of storage. You can download it again " +
+                "anytime. Your transactions are not affected.",
             confirmLabel = "Delete",
-            onConfirm = { viewModel.deleteModel(); showDeleteConfirm = false },
-            onDismiss = { showDeleteConfirm = false },
+            onConfirm = { viewModel.deleteModel(id); deleteCandidate = null },
+            onDismiss = { deleteCandidate = null },
         )
     }
 }
 
 @Composable
-private fun ModelStatusRow(state: ModelState) {
+private fun ModelRow(
+    spec: ModelSpec,
+    state: ModelState,
+    isActive: Boolean,
+    onSelect: () -> Unit,
+    onDownload: () -> Unit,
+    onPause: () -> Unit,
+    onDelete: () -> Unit,
+) {
     val c = MinuTheme.palette
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        when (state) {
-            is ModelState.Ready -> {
-                Icon(
-                    Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    tint = c.positive,
-                    modifier = Modifier.size(20.dp),
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                RadioButton(
+                    selected = isActive,
+                    onClick = onSelect,
+                    enabled = state is ModelState.Ready,
+                    colors = RadioButtonDefaults.colors(
+                        selectedColor = c.accent,
+                        unselectedColor = c.textSecondary,
+                        disabledUnselectedColor = c.textSecondary.copy(alpha = 0.35f),
+                    ),
                 )
                 Column {
+                    Text(spec.displayName, color = c.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Text(
-                        ModelManager.MODEL_FILE_NAME,
-                        color = c.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
+                        modelStatusLabel(spec, state, isActive),
+                        color = if (state is ModelState.Error) c.negative else c.textSecondary,
+                        fontSize = 12.sp,
                     )
-                    val sizeGb = ModelManager.modelFile.length() / BYTES_PER_GB
-                    Text("Installed · %.1f GB on device".format(sizeGb), color = c.textSecondary, fontSize = 12.sp)
                 }
             }
-            is ModelState.Downloading -> {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text("Downloading… ${(state.progress * PERCENT).toInt()}%", color = c.textPrimary, fontSize = 14.sp)
-                    androidx.compose.material3.LinearProgressIndicator(
-                        progress = { state.progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
+            when (state) {
+                is ModelState.Ready -> IconButton(onClick = onDelete) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Delete ${spec.displayName}",
+                        tint = c.negative.copy(alpha = 0.7f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                is ModelState.Downloading -> TextButton(onClick = onPause) {
+                    Text("Pause", color = c.negative, fontSize = 12.sp)
+                }
+                else -> TextButton(onClick = onDownload) {
+                    Text(
+                        if (state is ModelState.Error) "Retry" else "Get (${spec.sizeLabel})",
                         color = c.accent,
-                        trackColor = c.outline,
+                        fontSize = 12.sp,
                     )
                 }
-            }
-            is ModelState.Error -> {
-                Icon(
-                    Icons.Default.HighlightOff,
-                    contentDescription = null,
-                    tint = c.negative,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(state.message, color = c.negative, fontSize = 13.sp)
-            }
-            else -> {
-                Icon(
-                    Icons.Default.HighlightOff,
-                    contentDescription = null,
-                    tint = c.textSecondary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text("Not installed — the Ask tab needs this model.", color = c.textSecondary, fontSize = 13.sp)
             }
         }
+        if (state is ModelState.Downloading) {
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { state.progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 44.dp),
+                color = c.accent,
+                trackColor = c.outline,
+            )
+        }
     }
+}
+
+private fun modelStatusLabel(spec: ModelSpec, state: ModelState, isActive: Boolean): String = when (state) {
+    is ModelState.Ready -> if (isActive) "In use · ${spec.sizeLabel} on device" else "Installed · ${spec.sizeLabel}"
+    is ModelState.Downloading -> "Downloading… ${(state.progress * PERCENT).toInt()}%"
+    is ModelState.Error -> state.message
+    else -> spec.description
 }
 
 // --- BUDGET LIMITS ---
