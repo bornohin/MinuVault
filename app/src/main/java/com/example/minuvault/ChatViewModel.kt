@@ -60,7 +60,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow<ChatUiState>(ChatUiState.Idle)
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
-    private val llamaEngine = LlamaEngine()
+    private var engine: InferenceEngine? = null
     private var engineLoaded = false
     private var loadedModelId: String? = null
     private val historyFile = File(application.filesDir, "chat_history_sessions.json")
@@ -97,8 +97,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun initEngine(modelId: String) {
         _uiState.value = ChatUiState.Loading
         unloadEngineIfNeeded()
+        val spec = ModelManager.spec(modelId)
         val success = withContext(Dispatchers.IO) {
-            llamaEngine.initModel(ModelManager.fileFor(ModelManager.spec(modelId)).absolutePath)
+            val newEngine = when (spec.runtime) {
+                InferenceRuntime.LlamaCpp -> LlamaCppEngine()
+                InferenceRuntime.MediaPipe -> MediaPipeEngine()
+            }
+            engine = newEngine
+            newEngine.load(getApplication(), ModelManager.fileFor(spec).absolutePath)
         }
         if (success) {
             engineLoaded = true
@@ -115,7 +121,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun unloadEngineIfNeeded() {
         if (engineLoaded) {
             engineLoaded = false
-            withContext(Dispatchers.IO) { llamaEngine.freeModel() }
+            withContext(Dispatchers.IO) { engine?.unload() }
+            engine = null
         }
     }
 
@@ -335,7 +342,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val prompt = buildPrompt(systemText, updatedMessages.takeLast(LAST_N_MESSAGES))
 
             val startedAt = System.currentTimeMillis()
-            val response = llamaEngine.completion(prompt)
+            val response = engine?.completion(prompt) ?: error("Engine not loaded")
             val aiMsg = ChatMessage(
                 text = response.trim(),
                 isUser = false,
@@ -364,7 +371,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // on a standalone scope to avoid leaking it.
         if (engineLoaded) {
             engineLoaded = false
-            CoroutineScope(Dispatchers.IO).launch { llamaEngine.freeModel() }
+            val doomed = engine
+            engine = null
+            CoroutineScope(Dispatchers.IO).launch { doomed?.unload() }
         }
     }
 }

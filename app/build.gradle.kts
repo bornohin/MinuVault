@@ -81,6 +81,8 @@ dependencies {
 
     // Offline PDF text extraction for bank statement ingestion
     implementation(libs.pdfbox.android)
+    // GPU-accelerated LLM runtime for LiteRT .task models (fully on-device)
+    implementation(libs.mediapipe.tasks.genai)
     // On-device OCR fallback for scanned statements (bundled model, no network)
     implementation(libs.mlkit.text.recognition)
 

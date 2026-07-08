@@ -36,10 +36,13 @@ sealed class ModelState {
 /** How the model expects its conversation formatted. */
 enum class PromptTemplate { ChatML, Phi3 }
 
+/** Which on-device engine executes the model. */
+enum class InferenceRuntime { LlamaCpp, MediaPipe }
+
 /**
- * A downloadable on-device GGUF model. All models run through the same
- * llama.cpp bridge on the CPU's ARM matrix extensions; smaller models trade
- * answer quality for markedly faster responses.
+ * A downloadable on-device model. GGUF models run through the llama.cpp
+ * bridge on the CPU; LiteRT `.task` bundles run through MediaPipe with GPU
+ * acceleration. Smaller models trade answer quality for faster responses.
  */
 data class ModelSpec(
     val id: String,
@@ -51,6 +54,7 @@ data class ModelSpec(
     val sizeLabel: String,
     val description: String,
     val template: PromptTemplate,
+    val runtime: InferenceRuntime = InferenceRuntime.LlamaCpp,
 )
 
 /**
@@ -60,6 +64,18 @@ data class ModelSpec(
  */
 object ModelManager {
     val models = listOf(
+        ModelSpec(
+            id = "qwen2.5-1.5b-gpu",
+            displayName = "Qwen 2.5 · 1.5B · GPU",
+            badgeLabel = "QWEN 1.5B · GPU",
+            fileName = "qwen2.5-1.5b-q8.task",
+            url = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/" +
+                "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task",
+            sizeLabel = "~1.5 GB",
+            description = "Runs on the phone's GPU via MediaPipe — the fastest option.",
+            template = PromptTemplate.ChatML,
+            runtime = InferenceRuntime.MediaPipe,
+        ),
         ModelSpec(
             id = "qwen2.5-1.5b",
             displayName = "Qwen 2.5 · 1.5B",
@@ -105,6 +121,7 @@ object ModelManager {
     private const val HTTP_OK = 200
     private const val HTTP_PARTIAL = 206
     private val GGUF_MAGIC = byteArrayOf(0x47, 0x47, 0x55, 0x46) // "GGUF"
+    private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B) // "PK" — .task bundles are zip archives
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val downloadJobs = mutableMapOf<String, Job>()
@@ -305,9 +322,9 @@ object ModelManager {
         val problem = when {
             expectedBytes > 0 && partFile.length() < expectedBytes ->
                 "Connection lost before the download finished"
-            !looksLikeGguf(partFile) -> {
+            !hasValidMagic(spec, partFile) -> {
                 partFile.delete()
-                "Downloaded file is not a valid GGUF model"
+                "Downloaded file is not a valid model for this runtime"
             }
             else -> null
         }
@@ -324,10 +341,16 @@ object ModelManager {
         }
     }
 
-    private fun looksLikeGguf(file: File): Boolean = runCatching {
-        file.inputStream().use { input ->
-            val header = ByteArray(GGUF_MAGIC.size)
-            input.read(header) == GGUF_MAGIC.size && header.contentEquals(GGUF_MAGIC)
+    private fun hasValidMagic(spec: ModelSpec, file: File): Boolean {
+        val magic = when (spec.runtime) {
+            InferenceRuntime.LlamaCpp -> GGUF_MAGIC
+            InferenceRuntime.MediaPipe -> ZIP_MAGIC
         }
-    }.getOrDefault(false)
+        return runCatching {
+            file.inputStream().use { input ->
+                val header = ByteArray(magic.size)
+                input.read(header) == magic.size && header.contentEquals(magic)
+            }
+        }.getOrDefault(false)
+    }
 }
