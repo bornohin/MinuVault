@@ -34,7 +34,7 @@ sealed class ModelState {
 }
 
 /** How the model expects its conversation formatted. */
-enum class PromptTemplate { ChatML, Phi3 }
+enum class PromptTemplate { ChatML, Phi3, Gemma }
 
 /** Which on-device engine executes the model. */
 enum class InferenceRuntime { LlamaCpp, MediaPipe }
@@ -65,15 +65,19 @@ data class ModelSpec(
 object ModelManager {
     val models = listOf(
         ModelSpec(
-            id = "qwen2.5-1.5b-gpu",
-            displayName = "Qwen 2.5 · 1.5B · GPU",
-            badgeLabel = "QWEN 1.5B · GPU",
-            fileName = "qwen2.5-1.5b-q8.task",
-            url = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/" +
-                "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task",
-            sizeLabel = "~1.5 GB",
-            description = "Runs on the phone's GPU via MediaPipe — the fastest option.",
-            template = PromptTemplate.ChatML,
+            id = "gemma3-1b-gpu",
+            displayName = "Gemma 3 · 1B · GPU",
+            badgeLabel = "GEMMA 3 · GPU",
+            fileName = "gemma3-1b-it-int4.task",
+            // Gated repo: downloading in-app requires a Hugging Face login,
+            // so this generally must be side-loaded after accepting the
+            // Gemma license. Kept for completeness.
+            url = "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/" +
+                "gemma3-1b-it-int4.task",
+            sizeLabel = "~530 MB",
+            description = "Google's Gemma 3 on the phone's GPU — the fastest option. " +
+                "Requires accepting the Gemma license on Hugging Face.",
+            template = PromptTemplate.Gemma,
             runtime = InferenceRuntime.MediaPipe,
         ),
         ModelSpec(
@@ -122,6 +126,7 @@ object ModelManager {
     private const val HTTP_PARTIAL = 206
     private val GGUF_MAGIC = byteArrayOf(0x47, 0x47, 0x55, 0x46) // "GGUF"
     private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B) // "PK" — .task bundles are zip archives
+    private const val HEADER_PROBE_BYTES = 16
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val downloadJobs = mutableMapOf<String, Job>()
@@ -158,7 +163,10 @@ object ModelManager {
     fun init(context: Context) {
         if (::filesDir.isInitialized) return
         filesDir = context.applicationContext.filesDir
-        _activeModelId.value = SettingsRepository.readActiveModelId() ?: DEFAULT_MODEL_ID
+        // Saved ids can go stale when the catalog changes between versions.
+        _activeModelId.value = SettingsRepository.readActiveModelId()
+            ?.takeIf { saved -> models.any { it.id == saved } }
+            ?: DEFAULT_MODEL_ID
         val legacy = context.getExternalFilesDir(null)?.let { File(it, LEGACY_FILE_NAME) }
         val qwen3b = spec(DEFAULT_MODEL_ID)
         if (!fileFor(qwen3b).exists() && legacy?.exists() == true) {
@@ -179,6 +187,13 @@ object ModelManager {
             } else {
                 ModelState.Missing
             }
+        }
+        // Self-heal a stale selection: if the chosen model isn't on disk but
+        // another one is, use the installed one instead of gating the app.
+        if (_states.value[_activeModelId.value] is ModelState.Missing) {
+            _states.value.entries
+                .firstOrNull { it.value is ModelState.Ready }
+                ?.let { setActiveModel(it.key) }
         }
     }
 
@@ -341,16 +356,19 @@ object ModelManager {
         }
     }
 
-    private fun hasValidMagic(spec: ModelSpec, file: File): Boolean {
-        val magic = when (spec.runtime) {
-            InferenceRuntime.LlamaCpp -> GGUF_MAGIC
-            InferenceRuntime.MediaPipe -> ZIP_MAGIC
-        }
-        return runCatching {
-            file.inputStream().use { input ->
-                val header = ByteArray(magic.size)
-                input.read(header) == magic.size && header.contentEquals(magic)
+    private fun hasValidMagic(spec: ModelSpec, file: File): Boolean = runCatching {
+        file.inputStream().use { input ->
+            val header = ByteArray(HEADER_PROBE_BYTES)
+            val read = input.read(header)
+            when (spec.runtime) {
+                InferenceRuntime.LlamaCpp ->
+                    read >= GGUF_MAGIC.size && header.copyOf(GGUF_MAGIC.size).contentEquals(GGUF_MAGIC)
+                // .task bundles are zip archives, sometimes with a small
+                // prefix before the "PK" signature — scan the probe window.
+                InferenceRuntime.MediaPipe -> (0..read - ZIP_MAGIC.size).any { offset ->
+                    header[offset] == ZIP_MAGIC[0] && header[offset + 1] == ZIP_MAGIC[1]
+                }
             }
-        }.getOrDefault(false)
-    }
+        }
+    }.getOrDefault(false)
 }

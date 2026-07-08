@@ -52,7 +52,12 @@ class MediaPipeEngine : InferenceEngine {
     }
 
     private companion object {
-        /** Prompt + answer budget; must stay within the bundle's KV cache (1280). */
-        const val MAX_TOKENS = 1280
+        /**
+         * Prompt + answer token budget, matching the bundle's KV cache
+         * (gemma3-1b-it-int4.task supports 2048). MediaPipe hard-crashes
+         * (native SIGSEGV, not an exception) when the prompt exceeds this,
+         * so prompts must stay comfortably below it.
+         */
+        const val MAX_TOKENS = 2048
     }
 }

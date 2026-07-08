@@ -47,7 +47,7 @@ sealed class ChatUiState {
 
 private const val PROMPT_TITLE_LIMIT = 24
 private const val LAST_N_MESSAGES = 6
-private const val CONTEXT_TRANSACTIONS_LIMIT = 20
+private const val CONTEXT_TRANSACTIONS_LIMIT = 12
 private const val TOP_EXPENSES_LIMIT = 5
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
@@ -329,6 +329,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     builder.append("<|$role|>\n${msg.text}<|end|>\n")
                 }
                 builder.append("<|assistant|>\n")
+            }
+            // Gemma has no system role; fold instructions into the first turn.
+            PromptTemplate.Gemma -> {
+                messages.forEachIndexed { index, msg ->
+                    val role = if (msg.isUser) "user" else "model"
+                    val text = if (index == 0) "$systemText\n\n${msg.text}" else msg.text
+                    builder.append("<start_of_turn>$role\n$text<end_of_turn>\n")
+                }
+                builder.append("<start_of_turn>model\n")
             }
         }
         return builder.toString()
