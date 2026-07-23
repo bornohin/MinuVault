@@ -2,6 +2,10 @@ package com.example.minuvault
 
 import android.content.Context
 import android.util.Log
+import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.GenAiException
+import com.google.mlkit.genai.prompt.Generation
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -34,10 +38,10 @@ sealed class ModelState {
 }
 
 /** How the model expects its conversation formatted. */
-enum class PromptTemplate { ChatML, Phi3, Gemma }
+enum class PromptTemplate { ChatML, Phi3, Gemma, PlainText }
 
 /** Which on-device engine executes the model. */
-enum class InferenceRuntime { LlamaCpp, MediaPipe }
+enum class InferenceRuntime { LlamaCpp, MediaPipe, GeminiNano }
 
 /**
  * A downloadable on-device model. GGUF models run through the llama.cpp
@@ -64,6 +68,20 @@ data class ModelSpec(
  */
 object ModelManager {
     val models = listOf(
+        ModelSpec(
+            id = "gemini-nano",
+            displayName = "Gemini Nano · On-Device",
+            badgeLabel = "GEMINI NANO",
+            // AICore owns the model; nothing is fetched via ModelManager's
+            // HTTPS downloader or stored under this file name.
+            fileName = "",
+            url = "",
+            sizeLabel = "Managed by Android",
+            description = "Google's system on-device model via AICore. No download " +
+                "through this app — availability depends on your phone's AICore support.",
+            template = PromptTemplate.PlainText,
+            runtime = InferenceRuntime.GeminiNano,
+        ),
         ModelSpec(
             id = "gemma3-1b-gpu",
             displayName = "Gemma 3 · 1B · GPU",
@@ -112,6 +130,16 @@ object ModelManager {
             sizeLabel = "~2.3 GB",
             description = "Highest answer quality, slowest. Microsoft's reasoning-tuned mini model.",
             template = PromptTemplate.Phi3,
+        ),
+        ModelSpec(
+            id = "gemma-2-2b-it-GGUF",
+            displayName = "Gemma 2 · 2B",
+            badgeLabel = "GEMMA 2 · 2B",
+            fileName = "gemma-2-2b-it-Q4_K_M.gguf",
+            url = "https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf",
+            sizeLabel = "~1.7 GB",
+            description = "Google's ultra-efficient 2B model. Great for most tasks on mobile.",
+            template = PromptTemplate.Gemma,
         ),
     )
 
@@ -174,18 +202,19 @@ object ModelManager {
         } else {
             refreshAll()
         }
+        scope.launch { refreshGeminiNanoStatus() }
     }
 
     /** Re-checks every model file on disk and updates [states]. */
     fun refreshAll() {
         _states.value = models.associate { spec ->
             val current = _states.value[spec.id]
-            spec.id to if (current is ModelState.Downloading) {
-                current
-            } else if (fileFor(spec).exists() && fileFor(spec).length() > 0) {
-                ModelState.Ready
-            } else {
-                ModelState.Missing
+            spec.id to when {
+                current is ModelState.Downloading -> current
+                // Gemini Nano has no file on disk; its own async check owns this state.
+                spec.runtime == InferenceRuntime.GeminiNano -> current ?: ModelState.Checking
+                fileFor(spec).exists() && fileFor(spec).length() > 0 -> ModelState.Ready
+                else -> ModelState.Missing
             }
         }
         // Self-heal a stale selection: if the chosen model isn't on disk but
@@ -195,6 +224,20 @@ object ModelManager {
                 .firstOrNull { it.value is ModelState.Ready }
                 ?.let { setActiveModel(it.key) }
         }
+    }
+
+    /** Queries AICore directly — Gemini Nano isn't a file this class downloads. */
+    private suspend fun refreshGeminiNanoStatus() {
+        val spec = models.first { it.runtime == InferenceRuntime.GeminiNano }
+        val newState = runCatching {
+            when (Generation.getClient().checkStatus()) {
+                FeatureStatus.AVAILABLE -> ModelState.Ready
+                FeatureStatus.UNAVAILABLE ->
+                    ModelState.Error("Gemini Nano isn't available on this device")
+                else -> ModelState.Missing // downloadable/downloading -> show a "Get" button
+            }
+        }.getOrElse { ModelState.Error(it.message ?: "Could not reach AICore") }
+        update(spec.id, newState)
     }
 
     private fun update(id: String, newState: ModelState) {
@@ -231,24 +274,66 @@ object ModelManager {
         if (_states.value[id] is ModelState.Downloading) return
         downloadJobs[id] = scope.launch {
             try {
-                runDownload(spec)
+                if (spec.runtime == InferenceRuntime.GeminiNano) {
+                    runGeminiNanoDownload(spec)
+                } else {
+                    runDownload(spec)
+                }
             } catch (e: IOException) {
                 Log.e(TAG, "Model download failed: $id", e)
                 update(id, ModelState.Error(e.message ?: "Download failed"))
+            } catch (e: GenAiException) {
+                Log.e(TAG, "AICore download failed: $id", e)
+                update(id, ModelState.Error(e.message ?: "Download failed"))
+            }
+        }
+    }
+
+    /** Drives AICore's own model fetch instead of ModelManager's HTTPS downloader. */
+    private suspend fun runGeminiNanoDownload(spec: ModelSpec) {
+        update(spec.id, ModelState.Downloading(0f, 0L, 0L))
+        Generation.getClient().download().collect { status ->
+            when (status) {
+                is DownloadStatus.DownloadStarted ->
+                    update(spec.id, ModelState.Downloading(0f, 0L, status.bytesToDownload))
+                is DownloadStatus.DownloadProgress -> {
+                    val total = (_states.value[spec.id] as? ModelState.Downloading)?.totalBytes ?: 0L
+                    val progress = if (total > 0) status.totalBytesDownloaded.toFloat() / total else 0f
+                    update(
+                        spec.id,
+                        ModelState.Downloading(progress, status.totalBytesDownloaded, total),
+                    )
+                }
+                is DownloadStatus.DownloadFailed -> throw status.e
+                is DownloadStatus.DownloadCompleted -> update(spec.id, ModelState.Ready)
             }
         }
     }
 
     fun cancelDownload(id: String) {
         downloadJobs.remove(id)?.cancel()
-        // The .part file is kept so the next attempt resumes where it stopped.
         val spec = spec(id)
+        if (spec.runtime == InferenceRuntime.GeminiNano) {
+            update(id, ModelState.Missing)
+            return
+        }
+        // The .part file is kept so the next attempt resumes where it stopped.
         update(id, if (fileFor(spec).exists()) ModelState.Ready else ModelState.Missing)
     }
 
     fun deleteModel(id: String) {
         cancelDownload(id)
         val spec = spec(id)
+        if (spec.runtime == InferenceRuntime.GeminiNano) {
+            // Nothing local to remove -- AICore owns the model, not this app.
+            update(id, ModelState.Missing)
+            if (_activeModelId.value == id) {
+                _states.value.entries
+                    .firstOrNull { it.value is ModelState.Ready }
+                    ?.let { setActiveModel(it.key) }
+            }
+            return
+        }
         fileFor(spec).delete()
         partFileFor(spec).delete()
         update(id, ModelState.Missing)
@@ -286,6 +371,7 @@ object ModelManager {
                 else -> throw IOException("Server returned HTTP ${connection.responseCode}")
             }
             val totalBytes = connection.contentLengthLong.let { if (it > 0) it + resumeFrom else 0L }
+            Log.d(TAG, "Starting download: ${spec.id}, resumeFrom: $resumeFrom, totalBytes: $totalBytes")
             copyBody(spec, connection, resumeFrom, totalBytes)
             finalizeDownload(spec, totalBytes)
         } finally {
@@ -321,7 +407,12 @@ object ModelManager {
         while (true) {
             kotlin.coroutines.coroutineContext.ensureActive()
             val read = input.read(buffer)
-            if (read == -1) break
+            if (read == -1) {
+                if (totalBytes > 0 && downloaded < totalBytes) {
+                    throw IOException("Connection closed prematurely ($downloaded / $totalBytes bytes)")
+                }
+                break
+            }
             output.write(buffer, 0, read)
             downloaded += read
             if (downloaded - lastReported >= PROGRESS_UPDATE_BYTES) {
@@ -368,6 +459,9 @@ object ModelManager {
                 InferenceRuntime.MediaPipe -> (0..read - ZIP_MAGIC.size).any { offset ->
                     header[offset] == ZIP_MAGIC[0] && header[offset + 1] == ZIP_MAGIC[1]
                 }
+                // Never reached: Gemini Nano downloads through AICore
+                // (runGeminiNanoDownload), not this file-based path.
+                InferenceRuntime.GeminiNano -> false
             }
         }
     }.getOrDefault(false)

@@ -85,6 +85,8 @@ dependencies {
     implementation(libs.mediapipe.tasks.genai)
     // On-device OCR fallback for scanned statements (bundled model, no network)
     implementation(libs.mlkit.text.recognition)
+    // Gemini Nano via AICore — system-managed on-device model, no bundled weights
+    implementation(libs.mlkit.genai.prompt)
 
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

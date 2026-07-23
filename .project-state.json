@@ -1,0 +1,75 @@
+{
+  "projectName": "MinuVault",
+  "repo": "https://github.com/bornohin/MinuVault",
+  "remote": "origin",
+  "lastUpdated": "2026-07-22T00:00:00Z",
+  "lastContextRefresh": "2026-07-22T00:00:00Z",
+  "phase": "in-development",
+  "status": "active, uncommitted work on current branch",
+  "teamSize": "solo",
+  "currentBranch": "2026-08-07-gemini-nano",
+
+  "fileIndex": {
+    "critical": [
+      "app/src/main/java/com/example/minuvault/InferenceEngine.kt",
+      "app/src/main/java/com/example/minuvault/ModelManager.kt",
+      "app/src/main/java/com/example/minuvault/TransactionRepository.kt",
+      "app/src/main/java/com/example/minuvault/AppDatabase.kt",
+      "app/src/main/java/com/example/minuvault/StatementImporter.kt",
+      "app/src/main/java/com/example/minuvault/StatementParser.kt",
+      "app/src/main/AndroidManifest.xml"
+    ],
+    "architecture": [
+      "app/src/main/cpp/minuvault-jni.cpp",
+      "app/src/main/java/com/example/minuvault/LlamaEngine.kt",
+      "app/src/main/java/com/example/minuvault/SecureShredder.kt",
+      "gradle/libs.versions.toml"
+    ],
+    "ui": [
+      "app/src/main/java/com/example/minuvault/ui/screens/",
+      "app/src/main/java/com/example/minuvault/ui/components/",
+      "app/src/main/java/com/example/minuvault/ui/theme/"
+    ],
+    "recent_changes": [
+      "app/src/main/java/com/example/minuvault/ChatViewModel.kt (uncommitted, +114/-)",
+      "app/src/main/java/com/example/minuvault/InferenceEngine.kt (uncommitted, +50)",
+      "app/src/main/java/com/example/minuvault/ModelManager.kt (uncommitted, +116/-)",
+      "app/src/main/java/com/example/minuvault/TransactionRepository.kt (uncommitted, +10/-)",
+      "app/src/main/cpp/minuvault-jni.cpp (uncommitted, +11/-)",
+      "app/build.gradle.kts (uncommitted: adds mlkit-genai-prompt dependency)",
+      "gradle/libs.versions.toml (uncommitted: adds mlkit-genai-prompt dependency)",
+      "app/src/main/AndroidManifest.xml (uncommitted: adds AICore uses-library)"
+    ],
+    "safe_to_ignore": [
+      "app/src/main/cpp/llama.cpp/",
+      "app/build/",
+      ".gradle/",
+      ".kotlin/",
+      "app/src/main/assets/test_staements/"
+    ]
+  },
+
+  "blockers": [],
+
+  "keyMetrics": {
+    "staticAnalysis": "detekt, maxIssues: 0",
+    "ciWorkflow": ".github/workflows/ci.yml (detekt + unit tests)",
+    "minSdk": 26,
+    "targetSdk": 35,
+    "supportedAbi": "arm64-v8a only"
+  },
+
+  "privacyInvariants": [
+    "allowBackup=false in AndroidManifest.xml",
+    "only network call is one-time model weights download",
+    "imported statements are securely shredded after parsing (SecureShredder.kt)",
+    "transactions are content-hashed and unique-indexed to prevent duplicate imports on re-import",
+    "no analytics, no accounts, no cloud backup of transaction data"
+  ],
+
+  "contextQuestions": [
+    "Does the Gemini Nano runtime respect the same privacy invariants as the llama.cpp path?",
+    "Should README.md be updated to reflect the multi-model catalog?",
+    "Are there detekt/test regressions from the uncommitted changes?"
+  ]
+}

@@ -12,6 +12,12 @@
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
+static void llama_log_callback(ggml_log_level level, const char * text, void * user_data) {
+    (void)level;
+    (void)user_data;
+    __android_log_print(ANDROID_LOG_INFO, "llama.cpp", "%s", text);
+}
+
 static llama_model* g_model = nullptr;
 static llama_context* g_context = nullptr;
 
@@ -64,6 +70,7 @@ Java_com_example_minuvault_LlamaEngine_initModel(JNIEnv* env, jobject thiz, jstr
 
     static bool backend_initialized = false;
     if (!backend_initialized) {
+        llama_log_set(llama_log_callback, nullptr);
         llama_backend_init();
         backend_initialized = true;
     }
@@ -72,12 +79,14 @@ Java_com_example_minuvault_LlamaEngine_initModel(JNIEnv* env, jobject thiz, jstr
     model_params.n_gpu_layers = 0; // Pure CPU
 
     g_model = llama_model_load_from_file(path, model_params);
-    env->ReleaseStringUTFChars(model_path, path);
 
     if (!g_model) {
         LOGE("Failed to load model from path: %s", path);
+        env->ReleaseStringUTFChars(model_path, path);
         return JNI_FALSE;
     }
+
+    env->ReleaseStringUTFChars(model_path, path);
 
     int n_threads = 6; // Optimized for S25 Ultra Performance cores
 

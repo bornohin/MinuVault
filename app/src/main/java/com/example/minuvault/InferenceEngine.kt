@@ -2,6 +2,11 @@ package com.example.minuvault
 
 import android.content.Context
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
+import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.prompt.GenerativeModel
+import com.google.mlkit.genai.prompt.Generation
+import kotlinx.coroutines.runBlocking
 
 /**
  * Runtime-agnostic surface for on-device text generation. Implementations
@@ -59,5 +64,50 @@ class MediaPipeEngine : InferenceEngine {
          * so prompts must stay comfortably below it.
          */
         const val MAX_TOKENS = 2048
+    }
+}
+
+/**
+ * Google's on-device Gemini Nano, reached through AICore via the ML Kit
+ * GenAI Prompt API. There is no file to bundle: [load] blocks on AICore's
+ * own status check (and, the first time, its own download) rather than
+ * opening anything at [modelPath].
+ */
+class GeminiNanoEngine : InferenceEngine {
+    private var model: GenerativeModel? = null
+
+    override fun load(context: Context, modelPath: String): Boolean = runCatching {
+        runBlocking {
+            val client = Generation.getClient()
+            val ready = when (client.checkStatus()) {
+                FeatureStatus.AVAILABLE -> true
+                FeatureStatus.UNAVAILABLE -> false
+                else -> awaitDownload(client)
+            }
+            if (ready) model = client
+            ready
+        }
+    }.getOrDefault(false)
+
+    private suspend fun awaitDownload(client: GenerativeModel): Boolean {
+        var completed = false
+        client.download().collect { status ->
+            when (status) {
+                is DownloadStatus.DownloadCompleted -> completed = true
+                is DownloadStatus.DownloadFailed -> throw status.e
+                else -> Unit
+            }
+        }
+        return completed
+    }
+
+    override fun completion(prompt: String): String = runBlocking {
+        checkNotNull(model) { "Gemini Nano engine not loaded" }.generateContent(prompt)
+            .candidates.first().text
+    }
+
+    override fun unload() {
+        model?.close()
+        model = null
     }
 }

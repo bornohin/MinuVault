@@ -183,10 +183,14 @@ object TransactionRepository {
     private fun spendOf(transactions: List<Transaction>): Double =
         transactions.filter { it.budgetType != BudgetType.Income }.sumOf { it.amount }
 
-    /** Month-by-month totals and transactions for one budget bucket, newest first. */
-    suspend fun getBudgetTypeMonths(type: BudgetType): List<MonthSpending> =
+    /**
+     * Month-by-month totals and transactions, newest first. Pass a [type] to
+     * scope to one budget bucket, or omit it for all non-income spending
+     * combined (used for "what did I spend in <month>" questions).
+     */
+    suspend fun getBudgetTypeMonths(type: BudgetType? = null): List<MonthSpending> =
         getAll()
-            .filter { it.budgetType == type }
+            .filter { if (type != null) it.budgetType == type else it.budgetType != BudgetType.Income }
             .groupBy { monthKey(it.date) }
             .entries
             .sortedByDescending { it.key }

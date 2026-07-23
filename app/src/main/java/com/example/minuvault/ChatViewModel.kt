@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -49,6 +50,7 @@ private const val PROMPT_TITLE_LIMIT = 24
 private const val LAST_N_MESSAGES = 6
 private const val CONTEXT_TRANSACTIONS_LIMIT = 12
 private const val TOP_EXPENSES_LIMIT = 5
+private const val MONTHLY_BREAKDOWN_LIMIT = 24
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _sessions = MutableStateFlow<List<ChatSession>>(emptyList())
@@ -102,6 +104,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val newEngine = when (spec.runtime) {
                 InferenceRuntime.LlamaCpp -> LlamaCppEngine()
                 InferenceRuntime.MediaPipe -> MediaPipeEngine()
+                InferenceRuntime.GeminiNano -> GeminiNanoEngine()
             }
             engine = newEngine
             newEngine.load(getApplication(), ModelManager.fileFor(spec).absolutePath)
@@ -274,28 +277,52 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Compact but complete picture of the user's finances. Handing the model
      * only the most recent rows made it answer questions like "what's my
      * biggest expense?" confidently and wrongly — aggregates and extremes
-     * must be computed here, not left for the model to guess.
+     * must be computed here, not left for the model to guess. The same
+     * applies to per-month questions: without an explicit month-by-month
+     * breakdown, every model latched onto the one all-time "Total spent"
+     * figure and repeated it for every month asked, since it was the only
+     * total in the context.
      */
     private suspend fun buildFinancialContext(): String {
         val all = TransactionRepository.getAll() // newest first
         if (all.isEmpty()) return "The user has not imported any transactions yet."
         val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val monthFormat = SimpleDateFormat("MMMM yyyy", Locale.US)
         val expenses = all.filter { it.budgetType != BudgetType.Income }
         val income = all.filter { it.budgetType == BudgetType.Income }.sumOf { it.amount }
         val byCategory = expenses.groupBy { it.category }
             .mapValues { entry -> entry.value.sumOf { it.amount } }
             .entries.sortedByDescending { it.value }
         val largest = expenses.sortedByDescending { it.amount }.take(TOP_EXPENSES_LIMIT)
+        val byMonth = TransactionRepository.getBudgetTypeMonths().take(MONTHLY_BREAKDOWN_LIMIT)
         fun money(value: Double) = "$%.2f".format(Locale.US, value)
+        fun monthLabel(spending: MonthSpending): String {
+            val calendar = Calendar.getInstance().apply { set(spending.year, spending.month, 1) }
+            return monthFormat.format(calendar.time)
+        }
         return buildString {
             appendLine(
                 "${all.size} transactions from ${dateFormat.format(Date(all.last().date))} " +
                     "to ${dateFormat.format(Date(all.first().date))}. " +
-                    "Total spent: ${money(expenses.sumOf { it.amount })}. Total income: ${money(income)}."
+                    "ALL-TIME total spent across every imported month: ${money(expenses.sumOf { it.amount })}. " +
+                    "ALL-TIME total income: ${money(income)}."
             )
-            appendLine("Spending by category:")
+            appendLine(
+                "The user has data for EXACTLY ${byMonth.size} month(s): " +
+                    "${byMonth.joinToString(", ") { monthLabel(it) }}. " +
+                    "If asked how many months of data exist, answer ${byMonth.size} -- " +
+                    "do not count or estimate it yourself."
+            )
+            appendLine(
+                "Spending by month (this is the ONLY source for a single month's total " +
+                    "-- never answer a month-specific question with the all-time total above):"
+            )
+            byMonth.forEach { m ->
+                appendLine("- ${monthLabel(m)}: ${money(m.total)} (${m.transactions.size} transactions)")
+            }
+            appendLine("Spending by category (all-time):")
             byCategory.forEach { (category, sum) -> appendLine("- $category: ${money(sum)}") }
-            appendLine("Largest expenses:")
+            appendLine("Largest expenses (all-time):")
             largest.forEach {
                 appendLine("- ${dateFormat.format(Date(it.date))} ${it.merchant}: ${money(it.amount)}")
             }
@@ -312,41 +339,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** Formats the conversation for the loaded model's expected template. */
     private fun buildPrompt(systemText: String, messages: List<ChatMessage>): String {
         val template = loadedModelId?.let { ModelManager.spec(it).template } ?: PromptTemplate.ChatML
-        val builder = StringBuilder()
-        when (template) {
-            PromptTemplate.ChatML -> {
-                builder.append("<|im_start|>system\n$systemText<|im_end|>\n")
-                messages.forEach { msg ->
-                    val role = if (msg.isUser) "user" else "assistant"
-                    builder.append("<|im_start|>$role\n${msg.text}<|im_end|>\n")
-                }
-                builder.append("<|im_start|>assistant\n")
-            }
-            PromptTemplate.Phi3 -> {
-                builder.append("<|system|>\n$systemText<|end|>\n")
-                messages.forEach { msg ->
-                    val role = if (msg.isUser) "user" else "assistant"
-                    builder.append("<|$role|>\n${msg.text}<|end|>\n")
-                }
-                builder.append("<|assistant|>\n")
-            }
-            // Gemma has no system role; fold instructions into the first turn.
-            PromptTemplate.Gemma -> {
-                messages.forEachIndexed { index, msg ->
-                    val role = if (msg.isUser) "user" else "model"
-                    val text = if (index == 0) "$systemText\n\n${msg.text}" else msg.text
-                    builder.append("<start_of_turn>$role\n$text<end_of_turn>\n")
-                }
-                builder.append("<start_of_turn>model\n")
-            }
+        return when (template) {
+            PromptTemplate.ChatML -> buildChatMlPrompt(systemText, messages)
+            PromptTemplate.Phi3 -> buildPhi3Prompt(systemText, messages)
+            PromptTemplate.Gemma -> buildGemmaPrompt(systemText, messages)
+            PromptTemplate.PlainText -> buildPlainTextPrompt(systemText, messages)
         }
-        return builder.toString()
     }
 
     private suspend fun performInference(sessionId: String, updatedMessages: List<ChatMessage>) {
         try {
             val systemText = "You are a financial assistant for MinuVault. " +
                 "Answer using ONLY this transaction data:\n${buildFinancialContext()}" +
+                "If the user asks about a specific month, find that exact month in " +
+                "'Spending by month' and answer with only that month's figure -- " +
+                "never the all-time total, even if no month has data.\n" +
                 "Answer concisely about the user's spending.\n"
             val prompt = buildPrompt(systemText, updatedMessages.takeLast(LAST_N_MESSAGES))
 
@@ -386,3 +393,46 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 }
+
+private fun buildChatMlPrompt(systemText: String, messages: List<ChatMessage>): String =
+    buildString {
+        append("<|im_start|>system\n$systemText<|im_end|>\n")
+        messages.forEach { msg ->
+            val role = if (msg.isUser) "user" else "assistant"
+            append("<|im_start|>$role\n${msg.text}<|im_end|>\n")
+        }
+        append("<|im_start|>assistant\n")
+    }
+
+private fun buildPhi3Prompt(systemText: String, messages: List<ChatMessage>): String =
+    buildString {
+        append("<|system|>\n$systemText<|end|>\n")
+        messages.forEach { msg ->
+            val role = if (msg.isUser) "user" else "assistant"
+            append("<|$role|>\n${msg.text}<|end|>\n")
+        }
+        append("<|assistant|>\n")
+    }
+
+// Gemma has no system role; fold instructions into the first turn.
+private fun buildGemmaPrompt(systemText: String, messages: List<ChatMessage>): String =
+    buildString {
+        messages.forEachIndexed { index, msg ->
+            val role = if (msg.isUser) "user" else "model"
+            val text = if (index == 0) "$systemText\n\n${msg.text}" else msg.text
+            append("<start_of_turn>$role\n$text<end_of_turn>\n")
+        }
+        append("<start_of_turn>model\n")
+    }
+
+// Gemini Nano's Prompt API takes plain natural-language text -- special
+// tokens from the other templates would just be noise to it.
+private fun buildPlainTextPrompt(systemText: String, messages: List<ChatMessage>): String =
+    buildString {
+        append("$systemText\n\n")
+        messages.forEach { msg ->
+            val role = if (msg.isUser) "User" else "Assistant"
+            append("$role: ${msg.text}\n")
+        }
+        append("Assistant:")
+    }

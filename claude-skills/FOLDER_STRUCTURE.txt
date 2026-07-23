@@ -1,0 +1,149 @@
+╔═══════════════════════════════════════════════════════════════════════════╗
+║                                                                           ║
+║                    CLAUDE SKILLS REPOSITORY                             ║
+║                         Folder Structure                                 ║
+║                                                                           ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+claude-skills/
+│
+├── 📄 README.md
+│   └─ Master index of all skills (START HERE)
+│
+├── 📄 00_START_HERE.txt
+│   └─ Welcome guide and quick overview
+│
+├── 📄 FOLDER_STRUCTURE.txt
+│   └─ This file (visual guide)
+│
+└── 📁 project-context-generator/
+    │
+    ├── 🤖 project-context-generator-SKILL.md
+    │   └─ The Claude skill definition
+    │      Use this to trigger the skill with Claude
+    │
+    ├── 🗺️  INDEX.md
+    │   └─ Navigation guide through all documentation
+    │      (READ AFTER 00_START_HERE.txt)
+    │
+    ├── ⚡ QUICK_START_GUIDE.md
+    │   └─ Get started in 5 minutes
+    │      Quick workflows, examples, pro tips
+    │
+    ├── 📋 SKILL_SUMMARY.md
+    │   └─ What the skill does + why it matters
+    │      Benefits, workflows, real examples
+    │
+    ├── 📚 PROJECT_CONTEXT_GENERATOR_README.md
+    │   └─ Complete documentation (30+ minutes)
+    │      File-by-file breakdown, best practices
+    │
+    ├── 📖 EXAMPLES.md
+    │   └─ Real examples for different project types
+    │      Web apps, CLI, libraries, mobile apps
+    │
+    └── 🐍 context_generator.py
+        └─ Python script for automation
+           Run to auto-generate all files
+
+
+═══════════════════════════════════════════════════════════════════════════
+
+HOW TO USE THIS STRUCTURE:
+
+For New Users:
+1. Start with: claude-skills/00_START_HERE.txt
+2. Then read: claude-skills/README.md
+3. Enter skill: project-context-generator/
+4. Follow: QUICK_START_GUIDE.md
+
+For Experienced Users:
+1. Go to: project-context-generator/
+2. Choose method:
+   - With Claude? Use: project-context-generator-SKILL.md
+   - With Python? Use: context_generator.py
+   - Manual? Use: EXAMPLES.md + templates
+
+For Full Understanding:
+1. Read: INDEX.md (navigation)
+2. Read: SKILL_SUMMARY.md (overview)
+3. Read: PROJECT_CONTEXT_GENERATOR_README.md (details)
+4. Review: EXAMPLES.md (see it in action)
+
+
+═══════════════════════════════════════════════════════════════════════════
+
+FILE TYPES AT A GLANCE:
+
+📄 .txt files ............. Text guides, this file
+📄 .md files .............. Markdown documentation
+🐍 .py files .............. Python scripts
+🤖 SKILL.md ............... Claude skill definition
+
+
+═══════════════════════════════════════════════════════════════════════════
+
+QUICK REFERENCE:
+
+Want to...                              Read...
+────────────────────────────────────────────────────────────────────────
+Get started immediately?                QUICK_START_GUIDE.md
+Understand the full picture?            SKILL_SUMMARY.md
+See it in action?                       EXAMPLES.md
+Automate file generation?               context_generator.py
+Get complete documentation?             PROJECT_CONTEXT_GENERATOR_README.md
+Use with Claude?                        project-context-generator-SKILL.md
+Understand folder organization?         README.md
+
+
+═══════════════════════════════════════════════════════════════════════════
+
+RECOMMENDED READING ORDER:
+
+First Time:
+  1. 00_START_HERE.txt (this folder)
+  2. README.md (this folder)
+  3. project-context-generator/INDEX.md
+  4. project-context-generator/QUICK_START_GUIDE.md
+
+Deep Dive:
+  1. All of above, plus:
+  2. project-context-generator/SKILL_SUMMARY.md
+  3. project-context-generator/EXAMPLES.md
+  4. project-context-generator/PROJECT_CONTEXT_GENERATOR_README.md
+
+Learning by Example:
+  1. project-context-generator/EXAMPLES.md
+  2. Find your project type
+  3. Follow the example
+  4. Generate your own files
+
+
+═══════════════════════════════════════════════════════════════════════════
+
+GETTING STARTED:
+
+1. You are here: claude-skills/
+2. Read: 00_START_HERE.txt (this folder)
+3. Read: README.md (this folder)
+4. Enter: project-context-generator/ folder
+5. Read: QUICK_START_GUIDE.md
+6. Generate files for your project!
+
+
+═══════════════════════════════════════════════════════════════════════════
+
+TIPS:
+
+✨ Each skill is self-contained in its own folder
+✨ You can add more skills to this repository
+✨ Commit to git for team access
+✨ Update context files weekly for best results
+✨ Share with collaborators for alignment
+
+
+═══════════════════════════════════════════════════════════════════════════
+
+Next step: Open 00_START_HERE.txt
+
+Ready? Let's go! 🚀

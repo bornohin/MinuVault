@@ -14,6 +14,7 @@ room = "2.7.0-alpha13"
 ksp = "2.1.10-1.0.30"
 pdfbox = "2.0.27.0"
 mlkitTextRecognition = "16.0.1"
+mlkitGenaiPrompt = "1.0.0-beta2"
 
 [libraries]
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "splashscreen" }
@@ -45,6 +46,9 @@ pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref
 # Bundled variant: the Latin OCR model ships inside the APK, so recognition is
 # fully offline and never talks to Play Services.
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
+# Gemini Nano via AICore, Android's on-device system model service — no
+# bundled weights, no HTTPS download through ModelManager.
+mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlkitGenaiPrompt" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
